@@ -47,8 +47,15 @@ final class PlayerDragState {
     /// This drag began while typing a comment: it only puts the keyboard
     /// away, never dismisses the player too.
     @ObservationIgnored var startedTyping = false
+    /// A control on the stage (the file waveform's scrub / comment marker)
+    /// has the finger: set at touch-down, before the pan locks an axis.
+    @ObservationIgnored var surfaceDragActive = false
+    /// The current pan began on such a control — it neither swipes panels
+    /// nor dismisses, start to finish.
+    @ObservationIgnored var surfaceClaimed = false
 
     func resetGesture() {
+        surfaceClaimed = false
         startedTyping = false
         axis = nil
         baselineY = 0

@@ -50,9 +50,8 @@ struct TimingIndicator: View {
             }
         )
         .sliderStyle(.playbackProgress)
-        // Comet sweep along the track while the current track buffers (pairs
-        // with the play button's spinner).
-        .sliderLoading(controller.isBuffering)
+        // No loading sweep on the bar: it was distracting — the play
+        // button's loading state alone says the track is on its way.
         // Glide between progress ticks instead of stepping (most visible on
         // short tracks, where each tick is a large slice of the bar). Off
         // while scrubbing so the thumb tracks the finger with zero lag.

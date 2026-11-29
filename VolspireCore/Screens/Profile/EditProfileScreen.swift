@@ -216,14 +216,14 @@ private extension EditProfileScreen {
             // content wider than the screen — everything shoved off the right
             // edge. Overlays never influence layout, so this can't.
             Color.clear
-                // The stored banner's own 16:9 shape (shared with the web).
+                // The cover's own 5:2 strip shape (ProfileLayout).
                 .aspectRatio(ProfileLayout.bannerCropAspect, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .overlay { BannerImageView(data: bannerData, url: bannerURL) }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         }
         .accessibilityLabel(bannerURL == nil && bannerData == nil ? "Add a banner" : "Change banner")
-        // Pick → crop (16:9 banner) → stash. Uploads on Save, not now.
+        // Pick → crop (5:2 cover strip) → stash. Uploads on Save, not now.
         .onChange(of: bannerItem) { _, newItem in
             guard let newItem else { return }
             Task {
@@ -237,9 +237,8 @@ private extension EditProfileScreen {
             }
         }
         .fullScreenCover(item: $bannerCropTarget) { target in
-            // Crop at the shared 16:9 banner aspect (same as the web), with
-            // guides for what the iPhone hero and the desktop web show — see
-            // ProfileLayout.
+            // Crop at the shared 5:2 cover strip, with a guide for what this
+            // iPhone's hero shows — see ProfileLayout.
             ImageCropperView(
                 image: target.image,
                 onCrop: { data in
@@ -249,8 +248,7 @@ private extension EditProfileScreen {
                 },
                 onCancel: { bannerCropTarget = nil },
                 aspectRatio: ProfileLayout.bannerCropAspect,
-                // 2400×1350: tall enough for the iPhone hero's height fill
-                // (~1130px at 3x) without upscaling.
+                // 2400×960: sharp at 3x across the strip.
                 outputSize: ProfileLayout.bannerOutputSize,
                 allowsFitMode: false,
                 guides: ProfileLayout.bannerGuides
@@ -459,8 +457,11 @@ private extension EditProfileScreen {
                         .foregroundStyle(canSave ? Color.vText : Color.vText4)
                 }
             }
+            .padding(.horizontal, 6)
             .frame(minWidth: 44, minHeight: 44)
-            .contentShape(.rect)
+            .contentShape(Capsule())
+            // A glass capsule in the nav bar, like the back button beside it.
+            .glassEffect(.regular.interactive(), in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!canSave || isSaving)

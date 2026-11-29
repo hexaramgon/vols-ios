@@ -54,35 +54,22 @@ struct ThreadSkeleton: View {
 
 /// Inline audio player (play/pause + scrubber + time), mirroring the web's
 /// AudioPreview. Streams the signed URL with its own AVPlayer. Shared beyond
-/// chat: listing detail renders its audio clips with this same player.
-/// Coordinates inline audio attachments so only one plays at a time — starting one
-/// pauses whichever was already playing (each has its own AVPlayer and would
-/// otherwise overlap).
-@MainActor
-private final class AudioAttachmentCoordinator {
-    static let shared = AudioAttachmentCoordinator()
-    private var activeToken: UUID?
-    private var pauseActive: (() -> Void)?
-
-    func play(token: UUID, pauseSelf: @escaping () -> Void) {
-        if activeToken != token { pauseActive?() }
-        activeToken = token
-        pauseActive = pauseSelf
-    }
-
-    func stop(token: UUID) {
-        if activeToken == token { activeToken = nil; pauseActive = nil }
-    }
-}
-
+/// chat: listing clips (feed + detail) use this same player. One sound at a
+/// time app-wide is enforced by ExclusiveAudio.
 struct AudioAttachmentPlayer: View {
     let url: URL
     let name: String?
     /// Chat bubbles pin the fixed bubble width; pass nil to fill the container
     /// (listing clips).
     var fixedWidth: CGFloat? = 264
+    /// The "Audio" / "MP3 · 0:16" line under the name. Listing clips hide
+    /// it — the scrubber already shows the length.
+    var showsMeta = true
     /// Fired when this attachment starts playing (used to pause the app's music).
     var onStartPlaying: () -> Void = {}
+    /// Listings: the scrubber only seeks while THIS clip is playing (idle or
+    /// paused, a touch on the bar does nothing).
+    var seeksOnlyWhilePlaying = false
     /// Fired on a long press (opens the attachment options sheet). While the
     /// press is held, the bubble darkens and sinks slightly as feedback.
     var onLongPress: (() -> Void)? = nil
@@ -109,7 +96,9 @@ struct AudioAttachmentPlayer: View {
                 .frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name ?? "Audio").font(.appSubheadlineMedium).foregroundStyle(Color.vText).lineLimit(1)
-                    Text(metaText).font(.appCaption2).foregroundStyle(Color.vText3)
+                    if showsMeta {
+                        Text(metaText).font(.appCaption2).foregroundStyle(Color.vText3)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -141,6 +130,7 @@ struct AudioAttachmentPlayer: View {
                 )
                 .sliderStyle(.inlineScrub)
                 .frame(height: 22)
+                .allowsHitTesting(!seeksOnlyWhilePlaying || isPlaying)
 
                 Text("\(fmt(current)) / \(fmt(duration))")
                     .font(.appCaption2)
@@ -218,14 +208,14 @@ struct AudioAttachmentPlayer: View {
                 isPlaying = false
                 current = 0
                 p.seek(to: .zero)
-                AudioAttachmentCoordinator.shared.stop(token: playToken)
+                ExclusiveAudio.shared.end(token: playToken)
             }
         }
         return p
     }
 
     private func teardown() {
-        AudioAttachmentCoordinator.shared.stop(token: playToken)
+        ExclusiveAudio.shared.end(token: playToken)
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -239,12 +229,13 @@ struct AudioAttachmentPlayer: View {
         if isPlaying {
             player.pause()
             isPlaying = false
-            AudioAttachmentCoordinator.shared.stop(token: playToken)
+            ExclusiveAudio.shared.end(token: playToken)
         } else {
             if duration > 0, current >= duration - 0.1 { player.seek(to: .zero); current = 0 }
-            // Pause the app's music and any other playing attachment first.
+            // Pause the app's music and any other inline audio first
+            // (ExclusiveAudio — one sound at a time, app-wide).
             onStartPlaying()
-            AudioAttachmentCoordinator.shared.play(token: playToken) {
+            ExclusiveAudio.shared.begin(token: playToken) {
                 player.pause()
                 isPlaying = false
             }

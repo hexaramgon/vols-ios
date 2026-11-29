@@ -19,6 +19,10 @@ public struct ArtworkView: View {
     /// placeholder instead of the plain background (the Now Playing cover,
     /// where skipping quickly outruns the downloads).
     var loadingPlaceholder: Bool
+    /// Crossfade a cover in as it loads from disk/network. Off for the Now
+    /// Playing cover: a disk-cached cover fading in from transparent showed
+    /// as a blank beat at every track change.
+    var fadeIn: Bool
 
     /// The view's measured side length (points, quantized) used to downsample
     /// remote covers to their display size instead of decoding them full-res —
@@ -28,12 +32,13 @@ public struct ArtworkView: View {
     /// `side`: the display size when the caller already knows it — the very
     /// first frame then asks the cache for the right downsampled copy (no
     /// placeholder flash when a cover another view already loaded remounts).
-    public init(_ artwork: Artwork, cornerRadius: CGFloat = 8, background: Color = Color(.palette.artworkBackground), videoAspectFit: Bool = false, loadingPlaceholder: Bool = false, side: CGFloat? = nil) {
+    public init(_ artwork: Artwork, cornerRadius: CGFloat = 8, background: Color = Color(.palette.artworkBackground), videoAspectFit: Bool = false, loadingPlaceholder: Bool = false, fadeIn: Bool = true, side: CGFloat? = nil) {
         self.artwork = artwork
         self.cornerRadius = cornerRadius
         self.background = background
         self.videoAspectFit = videoAspectFit
         self.loadingPlaceholder = loadingPlaceholder
+        self.fadeIn = fadeIn
         _measuredSide = State(initialValue: side.map(Self.stepped) ?? 0)
     }
 
@@ -68,40 +73,18 @@ public struct ArtworkView: View {
                 placeholderIcon
 
             case let .webImage(url):
-                // While the cover is in flight, the ZStack's solid `background`
-                // shows through — a plain colour placeholder, no icon.
-                KFImage.url(url)
-                    .placeholder {
-                        if loadingPlaceholder {
-                            ZStack {
-                                Color.white.opacity(0.12)
-                                placeholderIcon.opacity(0.5)
-                            }
-                            .shimmering()
-                        }
-                    }
-                    .setProcessor(DownsamplingImageProcessor(size: CGSize(width: targetPx, height: targetPx)))
-                    // Keep the original cached too, so a prefetched (un-processed)
-                    // cover is reused here and downsampled from disk — no second
-                    // network fetch when the cell scrolls in.
-                    .cacheOriginalImage()
-                    // Together these two put disk-cached covers on the FIRST frame:
-                    // KFImage normally starts loading in onAppear (after the first
-                    // frame committed), so even a synchronous disk read arrived a
-                    // beat late — the covers visibly trailed animated content swaps
-                    // (profile tab slides), because a view materializing mid-
-                    // animation gets no animation. Starting the load during body
-                    // evaluation + reading the disk synchronously makes covers
-                    // ordinary members of the sliding subtree from frame 0. Cheap:
-                    // the downsample target keeps decodes at ~240–720px.
-                    .startLoadingBeforeViewAppear()
-                    .loadDiskFileSynchronously()
-                    // Crossfade in when loaded from network/disk; cached (and
-                    // prefetched) covers still appear instantly with no fade.
-                    .fade(duration: 0.25)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .aspectRatio(1.0, contentMode: .fit)
+                if let cached = memoryCachedImage(url) {
+                    // Already decoded at this size: draw it on the FIRST frame.
+                    // A fresh KFImage shows its loading placeholder for a beat
+                    // even on a memory hit — the grey box that blinked over
+                    // the Now Playing cover on every skip.
+                    Image(uiImage: cached)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .aspectRatio(1.0, contentMode: .fit)
+                } else {
+                    webImage(url)
+                }
 
             case .album:
                 Image(lucide: .listVideo)
@@ -139,6 +122,72 @@ public struct ArtworkView: View {
                     .stroke(Color(.palette.artworkBorder), lineWidth: border)
             }
         }
+    }
+
+    /// The cover already decoded at this view's size, straight from the
+    /// memory cache (nil if it still has to load). With `loadingPlaceholder`
+    /// (the Now Playing cover) a memory miss also reads the disk cache right
+    /// here, synchronously — a prefetched cover that had dropped out of
+    /// memory otherwise still blinked the loading tile for a frame on skip.
+    private func memoryCachedImage(_ url: URL) -> UIImage? {
+        let processor = DownsamplingImageProcessor(size: CGSize(width: targetPx, height: targetPx))
+        let cache = KingfisherManager.shared.cache
+        if let image = cache.retrieveImageInMemoryCache(
+            forKey: url.cacheKey,
+            options: KingfisherParsedOptionsInfo([.processor(processor)])
+        ) { return image }
+        guard loadingPlaceholder else { return nil }
+        final class Found: @unchecked Sendable { var image: UIImage? }
+        let found = Found()
+        // `.loadDiskFileSynchronously` + `.untouch`: the lookup and its
+        // callback run inline, before this returns (and promote the image
+        // into memory for next time).
+        cache.retrieveImage(
+            forKey: url.cacheKey,
+            options: KingfisherParsedOptionsInfo([.processor(processor), .loadDiskFileSynchronously]),
+            callbackQueue: .untouch
+        ) { result in
+            if case let .success(value) = result { found.image = value.image }
+        }
+        return found.image
+    }
+
+    /// Loads a remote cover. While it's in flight, the ZStack's solid
+    /// `background` shows through (or the shimmer, with `loadingPlaceholder`).
+    private func webImage(_ url: URL) -> some View {
+        let image = KFImage.url(url)
+            .placeholder {
+                if loadingPlaceholder {
+                    ZStack {
+                        Color.white.opacity(0.12)
+                        placeholderIcon.opacity(0.5)
+                    }
+                    .shimmering()
+                }
+            }
+            .setProcessor(DownsamplingImageProcessor(size: CGSize(width: targetPx, height: targetPx)))
+            // Keep the original cached too, so a prefetched (un-processed)
+            // cover is reused here and downsampled from disk — no second
+            // network fetch when the cell scrolls in.
+            .cacheOriginalImage()
+            // Together these two put disk-cached covers on the FIRST frame:
+            // KFImage normally starts loading in onAppear (after the first
+            // frame committed), so even a synchronous disk read arrived a
+            // beat late — the covers visibly trailed animated content swaps
+            // (profile tab slides), because a view materializing mid-
+            // animation gets no animation. Starting the load during body
+            // evaluation + reading the disk synchronously makes covers
+            // ordinary members of the sliding subtree from frame 0. Cheap:
+            // the downsample target keeps decodes at ~240–720px.
+            .startLoadingBeforeViewAppear()
+            .loadDiskFileSynchronously()
+        // Crossfade in when loaded from network/disk (memory hits never get
+        // here). Off = no transition at all: `.fade(duration: 0)` still
+        // configures one.
+        return (fadeIn ? image.fade(duration: 0.25) : image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .aspectRatio(1.0, contentMode: .fit)
     }
 
     /// The coverless-track icon, also used while a web cover loads.

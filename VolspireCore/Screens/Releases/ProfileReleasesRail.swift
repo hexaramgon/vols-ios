@@ -56,7 +56,7 @@ struct ProfileReleasesRail: View {
                             coverURL: storage.resolveTrackUrl(release.coverUrl).flatMap { URL(string: $0) },
                             coverSide: Self.coverSide
                         ) {
-                            router.navigateToRelease(releaseId: release.releaseId, title: release.title)
+                            router.navigateToRelease(releaseId: release.releaseId, title: release.title, preview: release)
                         }
                         .staggeredAppear(i, in: "profile.releases-\(userId)")
                     }

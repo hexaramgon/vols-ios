@@ -6,6 +6,7 @@
 
 import DesignSystem
 import Kingfisher
+import SharedUtilities
 import SwiftUI
 
 @main
@@ -13,6 +14,7 @@ struct VolspireApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
+        PerfProbe.shared.start() // PERF-PROBE (temporary)
         GeistFont.register()
         Self.configureImageCache()
     }

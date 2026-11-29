@@ -44,8 +44,6 @@ struct ProfileScreen: View {
     /// of the screen (see `tabContentMinHeight`).
     @State private var heroHeight: CGFloat = 0
     @State private var tabBarHeight: CGFloat = 0
-    /// Share picked in the "…" sheet — the share sheet opens once it's gone.
-    @State private var pendingShare = false
     /// In-flight guard for the unavailable state's Unblock button.
     @State private var isUnblocking = false
     /// Guards the initial load: `.task` re-fires on every pop-return (a push
@@ -63,12 +61,17 @@ struct ProfileScreen: View {
     }
 
     var body: some View {
-        // Crossfade the skeleton out as the real profile fades in.
+        // The real profile appears at once UNDER the skeleton, and the
+        // skeleton fades out on top of it. Not a two-way crossfade: the
+        // avatar + name are in both (seeded), and fading one copy out while
+        // the other fades in dimmed them mid-way — an already-loaded picture
+        // looked like it was animating in.
         ZStack {
             if isInitialLoading {
                 ScrollView { ProfileSkeleton(isOwnProfile: isOwnProfile, seed: ProfileSeeds.seed(for: resolvedUserId)) }
                     .scrollDisabled(true)
                     .transition(.opacity)
+                    .zIndex(1)
             } else if isError {
                 // Couldn't load (e.g. no network) — show an error with a retry
                 // instead of an empty profile.
@@ -80,7 +83,8 @@ struct ProfileScreen: View {
                     .transition(.opacity)
             } else {
                 loadedContent
-                    .transition(.opacity)
+                    // Coming from the skeleton: no fade of its own (see above).
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.35), value: isInitialLoading)
@@ -89,14 +93,22 @@ struct ProfileScreen: View {
         // The Settings-style bar: nothing over the hero at rest; the bar and
         // the centred @username fade in together once you scroll. A back
         // chevron only when this profile was pushed (the Profile tab is a
-        // main screen). Report / block live on the action bar's "…".
+        // main screen). Someone else's profile gets a glass "…" top-right
+        // for Remove collaborator / Report / Block.
         .appNavBar(
             title: viewModel.username,
             collapsing: true,
             fadeTitle: true,
             overlaysContent: true,
+            // The hero themes with the app now — no forced-dark controls.
+            darkHero: false,
             onBack: userId != nil ? { dismiss() } : nil
-        )
+        ) {
+            if !isOwnProfile {
+                HeaderIconButton(icon: .ellipsis) { showUserOptions = true }
+                    .accessibilityLabel("More options")
+            }
+        }
         .navigationDestination(isPresented: $showEditProfile) {
             EditProfileScreen(viewModel: viewModel, userId: resolvedUserId)
         }
@@ -113,14 +125,12 @@ struct ProfileScreen: View {
         }
         .sheet(isPresented: $showUserOptions, onDismiss: {
             if pendingReport { pendingReport = false; showReportUser = true }
-            if pendingShare { pendingShare = false; showShareSheet = true }
         }) {
             UserOptionsSheet(
                 username: viewModel.username,
                 onRemoveCollaborator: viewModel.collaboratorStatus == "accepted"
                     ? { dependencies.contentActions.removeCollaborator(userId: resolvedUserId, username: viewModel.username) }
                     : nil,
-                onShare: { pendingShare = true; showUserOptions = false },
                 onReport: { pendingReport = true; showUserOptions = false },
                 onBlock: {
                     dependencies.contentActions.block(userId: resolvedUserId, username: viewModel.username)
@@ -214,7 +224,6 @@ struct ProfileScreen: View {
                     userId: resolvedUserId,
                     onEditProfile: { showEditProfile = true },
                     onShareProfile: { showShareSheet = true },
-                    onMoreOptions: { showUserOptions = true },
                     avatarHidden: avatarPreview.mounted,
                     onAvatarTap: { frame in
                         if let url = viewModel.profileImageURL {
@@ -237,6 +246,7 @@ struct ProfileScreen: View {
                 .frame(minHeight: tabContentMinHeight, alignment: .top)
             }
         }
+        .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         // No iOS 26 top scroll edge effect: the profile draws its own bar,
         // and the system's shading flashed as a band under the status bar

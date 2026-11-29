@@ -2,11 +2,11 @@
 //  ScreenHeader.swift
 //  Volspire
 //
-//  The tab-root header bar (Library, Workspace): Settings' bar look — the
-//  title centred in headline weight in a 44pt row under the status bar, on
-//  the page colour, pinned while the page scrolls under it, with the
-//  hairline appearing once it has scrolled — plus an optional trailing
-//  icon action (the "+" for New).
+//  The tab-root header bar (Library, Workspace): the title centred in
+//  headline weight in a 44pt row under the status bar, with trailing actions
+//  as iOS 26 Liquid Glass buttons. Attach it with `.screenHeader(...)` on the
+//  page's scroll view: it rides in a `safeAreaBar`, so the page scrolls under
+//  it with the system scroll-edge effect (no fill or hairline of its own).
 //
 
 import DesignSystem
@@ -14,13 +14,10 @@ import SwiftUI
 
 struct ScreenHeader<Trailing: View>: View {
     let title: String
-    /// Show the hairline (the page has scrolled under the bar).
-    var scrolled = false
     @ViewBuilder let trailing: () -> Trailing
 
-    init(_ title: String, scrolled: Bool = false, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+    init(_ title: String, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
         self.title = title
-        self.scrolled = scrolled
         self.trailing = trailing
     }
 
@@ -32,33 +29,31 @@ struct ScreenHeader<Trailing: View>: View {
                 .lineLimit(1)
                 .padding(.horizontal, 64)
                 .accessibilityAddTraits(.isHeader)
-            // Icons sit close (their 42pt tap targets already space them).
-            HStack(spacing: 2) {
-                Spacer(minLength: 0)
-                trailing()
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    trailing()
+                        .environment(\.inGlassBar, true)
+                }
             }
-            .padding(.horizontal, ViewConst.screenPaddings - 9)
+            .padding(.horizontal, 16)
         }
         .frame(height: 44)
         .frame(maxWidth: .infinity)
-        .background(alignment: .bottom) {
-            Color.vBase
-                .ignoresSafeArea(edges: .top)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color.vDivider).frame(height: 0.5)
-                        .opacity(scrolled ? 1 : 0)
-                        .animation(.easeOut(duration: 0.15), value: scrolled)
-                }
-        }
     }
 }
 
 extension View {
-    /// Reports whether the scroll has left the top (for the header hairline);
-    /// writes only on change.
-    func trackScrolledPastTop(_ scrolled: Binding<Bool>) -> some View {
-        onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, value in
-            if scrolled.wrappedValue != value { scrolled.wrappedValue = value }
-        }
+    /// Pins a tab-root `ScreenHeader` over this scroll view as a
+    /// `safeAreaBar`: content starts below it and scrolls under it with the
+    /// soft iOS 26 scroll-edge effect.
+    func screenHeader<Trailing: View>(
+        _ title: String,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) -> some View {
+        scrollEdgeEffectStyle(.soft, for: .top)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                ScreenHeader(title, trailing: trailing)
+            }
     }
 }

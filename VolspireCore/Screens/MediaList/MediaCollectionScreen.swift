@@ -99,13 +99,14 @@ struct MediaCollectionScreen: View {
                     .loadingCrossfade(viewModel.items.isEmpty)
             }
         }
+        .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         .refreshable(if: onRefresh.map { action in { await runRefresh($isRefreshing) { await action() } } })
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in scrollY = y }
         .background(Color.vBase.ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
-        // Own top bar instead of the system nav bar: no Liquid Glass circles
-        // behind the buttons and no scroll-edge blur band over the hero.
+        // Own top bar instead of the system nav bar (glass buttons + an
+        // edge blur that stays off the hero until it scrolls away).
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) { topBar }
         // The header runs under the top bar, hiding the system spinner.
@@ -518,13 +519,10 @@ private extension MediaCollectionScreen {
     /// title fades in behind them as the hero scrolls away.
     var topBar: some View {
         ZStack(alignment: .bottom) {
-            // Playlist: an always-solid page-colour band (content scrolls
-            // under it); hero screens fade the chrome bar in.
-            (playlistHeader != nil ? Color.vBase : Color.vBar)
+            // iOS 26 soft scroll-edge blur: always on for a playlist (content
+            // scrolls under it), fading in on hero screens.
+            ScrollEdgeBackdrop()
                 .opacity(playlistHeader != nil ? 1 : titleBarOpacity)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color.vDivider).frame(height: 0.5).opacity(titleBarOpacity)
-                }
             HStack(spacing: 12) {
                 backButton
                     .frame(width: 44, height: 44, alignment: .leading)
@@ -545,8 +543,10 @@ private extension MediaCollectionScreen {
                     }
                 }
                 .frame(width: 44, height: 44, alignment: .trailing)
+                // Header "…" buttons draw as glass circles.
+                .environment(\.inGlassBar, true)
             }
-            .padding(.horizontal, ViewConst.screenPaddings)
+            .padding(.horizontal, 16)
             .frame(height: 44)
         }
         .frame(height: ViewConst.safeAreaInsets.top + 44)

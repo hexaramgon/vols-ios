@@ -10,6 +10,8 @@
 import Foundation
 import Services
 import SharedUtilities
+import SwiftUI
+import UIKit
 
 @MainActor
 @Observable
@@ -49,6 +51,30 @@ final class NowPlayingCommentsModel {
     /// A comment to scroll to and briefly highlight in the panel — set when the
     /// live comment toast over the cover is tapped.
     var highlightedCommentId: String?
+
+    /// The X while writing: drops the draft (text, moment, reply target) and
+    /// puts the keyboard away. Both players use it.
+    func discardDraft() {
+        // Exactly what tapping out does — put the keyboard away, nothing
+        // animated alongside it. Clearing the draft inside a withAnimation
+        // made everything keyed to it (the list's typing room, the reply
+        // highlight, the card) animate on its own curve against the
+        // keyboard's, and the bottom of the comments list glitched.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        // The draft goes only once the keyboard is down and the list has
+        // settled. Touching it mid-dismiss (even emptying an empty text —
+        // every write notifies) re-laid out the text view as it resigned,
+        // the card's measured top moved, and the list's bottom edge jumped
+        // for a frame. Writes skip values that are already cleared.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !composerFocused else { return }
+            if !commentText.isEmpty { commentText = "" }
+            if commentTimestamp != nil { commentTimestamp = nil }
+            if commentTimestampEnd != nil { commentTimestampEnd = nil }
+            if replyingTo != nil { replyingTo = nil }
+        }
+    }
 
     func isOwn(_ comment: ApiTrackComment) -> Bool {
         // `currentUserId` is an uppercase uuidString; the DB returns lowercase —

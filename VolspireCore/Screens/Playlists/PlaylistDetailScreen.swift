@@ -190,6 +190,7 @@ extension View {
                 ToolbarItem(placement: .topBarLeading) {
                     BackButton(action: onBack)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
     }
 }

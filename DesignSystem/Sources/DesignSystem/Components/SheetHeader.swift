@@ -26,6 +26,8 @@ public struct SheetHeader<Leading: View>: View {
     /// Space above the row. 24 clears a sheet's drag indicator; full-screen
     /// flows (New post pages) have no indicator and pass less.
     private let topPadding: CGFloat
+    /// The close X in a Liquid Glass circle (New post) instead of bare.
+    private let glassClose: Bool
 
     public init(
         title: String,
@@ -33,9 +35,11 @@ public struct SheetHeader<Leading: View>: View {
         prominent: Bool = false,
         divider: Bool = false,
         topPadding: CGFloat = 24,
+        glassClose: Bool = false,
         onClose: @escaping () -> Void,
         @ViewBuilder leading: () -> Leading
     ) {
+        self.glassClose = glassClose
         self.title = title
         self.subtitle = subtitle
         self.prominent = prominent
@@ -62,10 +66,20 @@ public struct SheetHeader<Leading: View>: View {
                 }
                 Spacer(minLength: 0)
                 Button(action: onClose) {
-                    LucideIcon(.x, .xl)
-                        .foregroundStyle(Color.vText3)
-                        .frame(width: 32, height: 32)
-                        .minimumHitArea(for: 32)
+                    if glassClose {
+                        // iOS 26 close: the X in a Liquid Glass circle, the
+                        // same 36pt as the leading tile (row height unchanged).
+                        LucideIcon(.x, .lg)
+                            .foregroundStyle(Color.vText2)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                            .glassEffect(.regular.interactive(), in: Circle())
+                    } else {
+                        LucideIcon(.x, .xl)
+                            .foregroundStyle(Color.vText3)
+                            .frame(width: 32, height: 32)
+                            .minimumHitArea(for: 32)
+                    }
                 }
                 .buttonStyle(.plain)
             }
@@ -105,10 +119,11 @@ public extension SheetHeader where Leading == SheetHeaderIcon {
         prominent: Bool = false,
         divider: Bool = false,
         topPadding: CGFloat = 24,
+        glassClose: Bool = false,
         onClose: @escaping () -> Void
     ) {
         self.init(title: title, subtitle: subtitle, prominent: prominent, divider: divider,
-                  topPadding: topPadding, onClose: onClose) {
+                  topPadding: topPadding, glassClose: glassClose, onClose: onClose) {
             SheetHeaderIcon(icon)
         }
     }

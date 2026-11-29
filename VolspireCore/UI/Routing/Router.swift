@@ -33,7 +33,9 @@ enum Route: Hashable, Equatable {
     case collabListing(ApiListing)
     case conversation(ActiveConversation)
     case messageCategory(title: String, bucket: MessageBucket)
-    case release(releaseId: String, title: String)
+    /// `preview`: the card it was opened from, so the header paints its
+    /// real cover on the first frame (like a playlist from the Library).
+    case release(releaseId: String, title: String, preview: ApiRelease? = nil)
     /// The Artist Dashboard, and its Followers & collaborators page — routes
     /// (not NavigationLinks) so a Profile tab re-tap pops them like any page.
     case analytics
@@ -122,8 +124,8 @@ class Router {
         push(Route.marketplaceService(service))
     }
 
-    func navigateToRelease(releaseId: String, title: String) {
-        push(Route.release(releaseId: releaseId, title: title))
+    func navigateToRelease(releaseId: String, title: String, preview: ApiRelease? = nil) {
+        push(Route.release(releaseId: releaseId, title: title, preview: preview))
     }
 
     func navigateToAnalytics() {
@@ -242,7 +244,7 @@ extension Route {
         case .messages: "messages"
         case .settings: "settings"
         case .playlists: "playlists"
-        case let .release(releaseId, _): "release:\(releaseId.lowercased())"
+        case let .release(releaseId, _, _): "release:\(releaseId.lowercased())"
         case .analytics: "analytics"
         case .network: "network"
         case .mediaList, .search: nil
@@ -283,7 +285,7 @@ extension Route {
         case let .playlist(playlistId, _): playlistId
         case let .folderContents(folderId, _, _): folderId
         case let .conversation(convo): convo.convoId
-        case let .release(releaseId, _): releaseId
+        case let .release(releaseId, _, _): releaseId
         case let .collabListing(listing): listing.listingId
         // The pack owner's Performance views count these (get_pack_stats).
         case let .marketplacePack(pack): pack.packId

@@ -13,10 +13,11 @@ struct CompactNowPlaying: View {
     @Binding var expanded: Bool
     @State var forwardAnimationTrigger: PlayerButtonTrigger = .one(bouncing: false)
     @State var viewWidth: CGFloat = .zero
+    @Environment(\.miniPlayerHeight) var height
 
     var body: some View {
         nowPlaying
-            .frame(height: ViewConst.compactNowPlayingHeight)
+            .frame(height: height)
             .contentShape(.rect)
             .transformEffect(.identity)
             .onTapGesture {
@@ -49,8 +50,10 @@ private extension CompactNowPlaying {
 
     var nowPlaying: some View {
         HStack(spacing: 0) {
-            artwork(cornerRadius: 5)
-                .frame(width: 42, height: 42)
+            // 7pt clear of the capsule's top and bottom at any height (42 in
+            // the usual 56pt bar).
+            artwork(cornerRadius: 8) // softer, to sit in the glass capsule
+                .frame(width: height - 14, height: height - 14)
             VStack(spacing: 0) {
                 let title = model.display.title
                 // TODO: MarqueeText
@@ -158,4 +161,11 @@ extension PlayerButtonConfig {
         playerController.mediaState = dependencies.mediaState
         playerController.player = dependencies.mediaPlayer
     }
+}
+
+extension EnvironmentValues {
+    /// The collapsed player's height (ExpandableNowPlaying sets it from its
+    /// frame): 56pt over the tab bar, the bar's own height when it sits in the
+    /// minimized bar's row.
+    @Entry var miniPlayerHeight: CGFloat = ViewConst.compactNowPlayingHeight
 }

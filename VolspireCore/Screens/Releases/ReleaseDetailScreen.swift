@@ -195,9 +195,13 @@ struct ReleaseDetailScreen: View {
     @State private var showAddTracks = false
     @State private var showReorder = false
     let title: String
+    /// The card this was opened from (any artist's release) — only paints the
+    /// header while loading. Unlike `seed` it says nothing about ownership.
+    private let preview: ApiRelease?
 
-    init(releaseId: String, title: String) {
+    init(releaseId: String, title: String, preview: ApiRelease? = nil) {
         self.title = title
+        self.preview = preview
         _viewModel = State(wrappedValue: ReleaseDetailViewModel(releaseId: releaseId))
     }
 
@@ -209,11 +213,13 @@ struct ReleaseDetailScreen: View {
 
     private var isLoaded: Bool { viewModel.detail != nil }
     private var isOwner: Bool { isLoaded ? viewModel.isOwner : seed != nil }
-    private var displayTitle: String { viewModel.detail?.title ?? seed?.title ?? title }
+    private var displayTitle: String { viewModel.detail?.title ?? seed?.title ?? preview?.title ?? title }
 
     private var listMeta: MediaList.Meta {
+        // The cover from the first frame (the Library's copy, or the card it
+        // was opened from) — never the name mesh first, then the real cover.
         MediaList.Meta(
-            artwork: viewModel.cover(viewModel.detail?.coverUrl ?? seed?.coverUrl),
+            artwork: viewModel.cover(isLoaded ? viewModel.detail?.coverUrl : (seed ?? preview)?.coverUrl),
             title: displayTitle,
             subtitle: viewModel.detail?.description
         )

@@ -596,8 +596,9 @@ struct CoverDraft {
 /// Visual only — wrap it in a tappable row so the whole row is the target.
 struct UploadSwitch: View {
     var isOn: Bool
-    /// 1 = 44×24; larger where the switch sits alone (Audio only).
-    var scale: CGFloat = 1
+    /// 1 = 44×24. Every toggle in the app is the one 1.25× size (55×30),
+    /// matching `InkToggleStyle`'s default.
+    var scale: CGFloat = 1.25
 
     var body: some View {
         Capsule()
@@ -1397,6 +1398,8 @@ struct UploadPreviewPlayer: View {
     @State private var player: AVPlayer?
     @State private var tempURL: URL?
     @State private var isPlaying = false
+    /// This preview's slot in ExclusiveAudio (one sound at a time).
+    @State private var audioToken = UUID()
     @State private var current: Double = 0
     @State private var duration: Double = 0
     @State private var isSeeking = false
@@ -1626,6 +1629,7 @@ struct UploadPreviewPlayer: View {
     private func teardown() {
         tornDown = true
         player?.pause()
+        ExclusiveAudio.shared.end(token: audioToken)
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         timeObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -1640,9 +1644,15 @@ struct UploadPreviewPlayer: View {
         if isPlaying {
             player.pause()
             isPlaying = false
+            ExclusiveAudio.shared.end(token: audioToken)
         } else {
             if duration > 0, current >= duration - 0.1 { player.seek(to: .zero); current = 0 }
             onStartPlaying()
+            // One sound at a time, app-wide (ExclusiveAudio).
+            ExclusiveAudio.shared.begin(token: audioToken) {
+                player.pause()
+                isPlaying = false
+            }
             player.play()
             isPlaying = true
         }

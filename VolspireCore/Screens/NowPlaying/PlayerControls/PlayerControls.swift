@@ -94,23 +94,26 @@ struct PlayerControls: View {
             trackInfo
 
             TimingIndicator(spacing: spacing, minimized: minimized)
-                // Timed comments: a dot on the track at each one.
-                .overlay(alignment: .topLeading) {
-                    TimedCommentsOverlay(model: commentsModel)
-                }
                 .padding(.top, spacing)
                 .padding(.horizontal, ViewConst.playerCardPaddings)
                 .padding(.horizontal, -ElasticSliderConfig.playbackProgress.growth)
 
             // Minimized (full-screen video): the transport buttons go — tracks
             // change by swiping, tap restores the controls. They fade while the
-            // title + scrubber glide down into the space they leave.
-            if !minimized {
-                PlayerButtons()
-                    .padding(.horizontal, ViewConst.playerCardPaddings)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { buttonsHeight = $0 }
-                    .transition(.opacity)
-            }
+            // title + scrubber glide down into the space they leave. Kept
+            // built and folded to zero height (not removed / re-inserted):
+            // rebuilding the row on every toggle cost frames mid-animation.
+            PlayerButtons()
+                .padding(.horizontal, ViewConst.playerCardPaddings)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                    if h > 0 { buttonsHeight = h }
+                }
+                .opacity(minimized ? 0 : 1)
+                .allowsHitTesting(!minimized)
+                .accessibilityHidden(minimized)
+                .frame(height: minimized ? 0 : nil, alignment: .top)
+                // The stack's gap above them goes too.
+                .padding(.top, minimized ? -spacing : 0)
         }
     }
 }
@@ -240,12 +243,25 @@ private extension PlayerControls {
                     // row and card, and the web player's hero).
                     MarqueeText(title, config: cfg)
                         .transformEffect(.identity)
-                        .font(.appTitle2)
+                        .font(.appTitle2SemiboldCompact) // 19pt semibold
                         .foregroundStyle(Color.vText)
-                        .playerOverlayShadow(overlayShadow)
+                        // AI-generated tracks (`tracks.is_ai`): a muted
+                        // "ⓘ AI-generated" hung ABOVE the title as an overlay —
+                        // zero layout, so nothing below knows it's there.
+                        .overlay(alignment: .topLeading) {
+                            if model.displayIsAI {
+                                AIGeneratedLabel()
+                                    .playerOverlayShadow(overlayShadow)
+                                    // Lifted clear of the title (offset: no layout).
+                                    .offset(y: -AIGeneratedLabel.clearance)
+                                    .allowsHitTesting(false)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(.easeInOut(duration: 0.25), value: model.displayIsAI)
                     MarqueeText(handle(subtitle), config: cfg)
                         .transformEffect(.identity)
-                        .font(.appSubheadline)
+                        .font(.appSubheadline) // 14pt
                         // Same secondary ink in both modes (the overlay shadow
                         // keeps it readable over bare video).
                         .foregroundStyle(Color.vText2)

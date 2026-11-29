@@ -50,7 +50,9 @@ struct PlaylistsScreen: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .overlay(alignment: .top) { collapsingTitleBar }
         .toolbar {
+            // Our own glass circle — no second system glass around it.
             ToolbarItem(placement: .topBarLeading) { backButton }
+                .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .principal) {
                 Text("Playlists")
                     .font(.appHeadline)
@@ -78,14 +80,13 @@ struct PlaylistsScreen: View {
         return Double(min(1, max(0, (scrollY - start) / (end - start))))
     }
 
+    /// The iOS 26 soft scroll-edge blur, fading in as the hero scrolls away.
     private var collapsingTitleBar: some View {
-        Color.vBar
+        ScrollEdgeBackdrop()
             .frame(height: ViewConst.safeAreaInsets.top + 44)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Color.vBorder).frame(height: 0.5)
-            }
             .opacity(titleBarOpacity)
             .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
     }
 }
 

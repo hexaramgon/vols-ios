@@ -42,6 +42,14 @@ final class FeedStore {
     private(set) var artists: [ExploreArtistItem] = []
     private(set) var artistRoles: [String] = []
     private(set) var artistsHasMore = true
+    /// Every public track (`get_home_feed`, the web's "Fresh tracks"):
+    /// Discover your taste's pool and its "More like this" list.
+    private(set) var allTracks: [HomeTrack] = []
+    private(set) var allTracksHasMore = true
+    private var allTracksLoading = false
+    /// One shuffle per launch, so paging stays consistent (web: per user).
+    private let allTracksSeed = Int.random(in: 1 ... 1_000_000)
+
     /// Tracks flagged open for collab — the More-artists "Open for collab on" row.
     private(set) var collabTracks: [HomeTrack] = []
     /// Open-to-collab artists with a mappable city, for `locationsRoles`.
@@ -271,6 +279,30 @@ final class FeedStore {
             artistsHasMore = page.count == Self.pageSize
             prefetch(page.compactMap(\.avatarURL))
         } catch { debugLog("[FeedStore] artists more: \(error)") }
+    }
+
+    // MARK: - All tracks
+
+    /// First page of every track, once.
+    func loadAllTracksIfNeeded() async {
+        guard allTracks.isEmpty else { return }
+        await loadMoreAllTracks()
+    }
+
+    /// The next page (100) of every track.
+    func loadMoreAllTracks() async {
+        guard allTracksHasMore, !allTracksLoading else { return }
+        allTracksLoading = true
+        defer { allTracksLoading = false }
+        let page = 100
+        do {
+            let rows = mapFeed(try await service.getHomeFeed(seed: allTracksSeed, limit: page, offset: allTracks.count))
+            let have = Set(allTracks.map(\.id))
+            allTracks += rows.filter { !have.contains($0.id) }
+            allTracksHasMore = rows.count == page
+        } catch {
+            debugLog("[FeedStore] all tracks: \(error)")
+        }
     }
 
     func loadCollabTracksIfNeeded() async {

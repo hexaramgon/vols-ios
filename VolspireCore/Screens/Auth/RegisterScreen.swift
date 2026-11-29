@@ -41,7 +41,7 @@ struct RegisterScreen: View {
     @State private var bannerItem: PhotosPickerItem?
     @State private var showAvatarPicker = false
     @State private var showBannerPicker = false
-    /// The picked banner, awaiting the 16:9 crop (shared with Edit Profile + web).
+    /// The picked cover, awaiting the 5:2 strip crop (shared with Edit Profile).
     @State private var bannerCropTarget: CropTarget?
     /// Legal docs presented from the signup agreement checkbox.
     @State private var showTermsDoc = false
@@ -666,8 +666,7 @@ struct RegisterScreen: View {
                 },
                 onCancel: { bannerCropTarget = nil },
                 aspectRatio: ProfileLayout.bannerCropAspect,
-                // 2400×1350: tall enough for the iPhone hero's height fill
-                // (~1130px at 3x) without upscaling.
+                // 2400×960: sharp at 3x across the strip.
                 outputSize: ProfileLayout.bannerOutputSize,
                 allowsFitMode: false,
                 guides: ProfileLayout.bannerGuides

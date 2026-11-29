@@ -99,7 +99,7 @@ private extension SettingsScreen {
                         .foregroundStyle(Color.vText)
                         .lineLimit(1)
                     Text("Edit profile, photos and bio")
-                        .font(.appFont.trackSubtitle)
+                        .font(.appSubheadline)
                         .foregroundStyle(Color.vText3)
                         .lineLimit(1)
                 }
@@ -430,6 +430,7 @@ struct AboutSettingsScreen: View {
     /// Theme choice — applied app-wide at the root (`AppView.appAppearance()`).
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage(SettingsKeys.distanceUnit) private var distanceUnit: DistanceUnit = .deviceDefault
+    @AppStorage(SettingsKeys.coversOnly) private var coversOnly = false
 
     /// The only way out of the app from Settings — support/account email.
     private static let supportEmail = URL(string: "mailto:management@volspire.com")!
@@ -438,6 +439,16 @@ struct AboutSettingsScreen: View {
         SettingsSectionPage(title: "About") {
             SettingsGroup(title: "Appearance") {
                 themeRow
+                SettingsDivider()
+                SettingsRow(
+                    icon: .image,
+                    title: "Covers only",
+                    caption: "Show cover art instead of videos in the player"
+                ) {
+                    Toggle("", isOn: $coversOnly)
+                        .labelsHidden()
+                        .toggleStyle(.ink)
+                }
                 if FeatureFlags.visualizer {
                     SettingsDivider()
                     SettingsRow(

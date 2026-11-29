@@ -1105,6 +1105,8 @@ public struct ApiTrackDetail: Codable, Sendable, Identifiable {
     public let metadata: ApiTrackMetadata?
     public let createdAt: String?
     public let artist: ApiTrackDetailArtist?
+    /// `tracks.is_ai` — the uploader marked the track as AI-generated.
+    public let isAi: Bool?
 }
 
 /// A collaborator credited on a track. `get_track_metadata` returns these as a

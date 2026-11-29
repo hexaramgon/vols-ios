@@ -284,8 +284,19 @@ final class ListingsStore {
         savedListingIds.remove(id)
     }
 
-    func listingResponded(_ listingId: String) {
+    func listingResponded(_ listingId: String, convoId: String? = nil) {
         adjustCount(listingId) { $0.responseCount = ($0.responseCount ?? 0) + 1 }
+        if let convoId { respondedConvoIds[key(listingId)] = convoId }
+    }
+
+    /// Chats started by responding this session — so a card flips to "Open
+    /// chat" right away, before the next fetch brings `viewer_convo_id`.
+    private(set) var respondedConvoIds: [String: String] = [:]
+
+    /// The viewer's chat for a listing they've responded to, if any: this
+    /// session's response, else the server's `viewer_convo_id`.
+    func convoId(for listing: ApiListing) -> String? {
+        respondedConvoIds[key(listing.listingId)] ?? listing.viewerConvoId
     }
 
     func commentDelta(_ listingId: String, _ delta: Int) {

@@ -45,27 +45,11 @@ struct WorkspaceScreen: View {
     @State private var membersModel: FolderContentsViewModel?
 
     var pad: CGFloat { ViewConst.screenPaddings }
-    /// The page has scrolled under the header (shows its hairline).
-    @State private var scrolled = false
 
     var body: some View {
         VStack(spacing: 0) {
             // First-visit explainer (IntroModal.swift) — a zero-height anchor.
             Color.clear.frame(height: 0).introModal(.workspace, ready: workspaceStore.foldersLoaded)
-            ScreenHeader("Workspace", scrolled: scrolled) {
-                // Search opens the folder filter under the header (the field
-                // used to sit there permanently).
-                if !workspaceStore.folders.isEmpty {
-                    HeaderIconButton(icon: .search) {
-                        withAnimation(.smooth(duration: 0.22)) { showFolderSearch = true }
-                        folderSearchFocused = true
-                    }
-                    .accessibilityLabel("Search folders")
-                }
-                HeaderIconButton(icon: .plus, size: 36) { showCreateFolder = true }
-                    .accessibilityLabel("New folder")
-            }
-            .zIndex(1)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -82,12 +66,26 @@ struct WorkspaceScreen: View {
                     .gesture(TapGesture().onEnded { withAnimation(WorkspaceActivityRail.expandAnimation) { activityExpanded = nil } },
                              including: activityExpanded != nil ? .all : .subviews)
                 }
+                .minimizesTabBarOnScroll()
                 .scrollIndicators(.hidden)
-                .trackScrolledPastTop($scrolled)
                 .refreshable { await workspaceStore.refreshFolders() }
                 .onChange(of: router.rootResetTick) { _, _ in
                     withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) }
                 }
+            }
+            // Glass header; the folders scroll under it (scroll-edge blur).
+            .screenHeader("Workspace") {
+                // Search opens the folder filter under the header (the field
+                // used to sit there permanently).
+                if !workspaceStore.folders.isEmpty {
+                    HeaderIconButton(icon: .search) {
+                        withAnimation(.smooth(duration: 0.22)) { showFolderSearch = true }
+                        folderSearchFocused = true
+                    }
+                    .accessibilityLabel("Search folders")
+                }
+                HeaderIconButton(icon: .plus, size: 36) { showCreateFolder = true }
+                    .accessibilityLabel("New folder")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

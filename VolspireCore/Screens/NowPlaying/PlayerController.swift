@@ -6,6 +6,7 @@
 import Combine
 import DesignSystem
 import AVFoundation
+import Kingfisher
 import MediaLibrary
 import Player
 import Services
@@ -34,11 +35,113 @@ final class PlayerController {
     /// or before it loads). Drives the full-bleed portrait-video layout in the
     /// expanded player.
     var videoAspect: CGSize?
-    /// The current video's item is ready to play — per item, so it resets the
-    /// instant a new track's player item arrives (the progress bar's duration
-    /// lingers from the previous track for a frame and can't be trusted).
-    var videoReady = false
+    /// The track `videoAspect` was measured for. The aspect is deliberately
+    /// left stale across a track change (clearing it bounced the layout), so
+    /// this says whether it describes the CURRENT clip yet.
+    private var videoAspectURL: URL?
+    /// The current video's item is ready AND playing — per item, so it resets
+    /// the instant a new track's player item arrives.
+    private var videoPlaying = false
+    /// The video can go on screen: playing, and its own aspect is known. With
+    /// the previous clip's aspect a new video showed in the wrong layout for a
+    /// beat (portrait full-bleed ↔ landscape box), visibly jumping in.
+    var videoReady: Bool {
+        videoPlaying && videoAspectURL != nil && videoAspectURL == nowPlayingMeta?.audioURL
+    }
     private var videoReadyObservation: AnyCancellable?
+
+    /// A track's background colours (the wash + the 4×4 mesh).
+    struct Palette {
+        let colors: [Color]
+        let mesh: [Color]
+    }
+    /// Extracted ahead for the feed's neighbours, keyed by media URL — so a
+    /// swiped-in page shows the new track's REAL background (identical to
+    /// the player's once it lands: nothing changes after the swipe).
+    private(set) var palettes: [URL: Palette] = [:]
+    @ObservationIgnored private var paletteLoads: Set<URL> = []
+    @ObservationIgnored private var paletteOrder: [URL] = []
+
+    /// `id`'s background colours, once extracted.
+    func palette(for id: MediaID) -> Palette? {
+        player?.mediaState?.metaOfMedia(withID: id)?.audioURL.flatMap { palettes[$0] }
+    }
+
+    /// Cached, or extracted now (and cached).
+    private func palette(for meta: MediaMeta) async -> Palette {
+        if let url = meta.audioURL, let cached = palettes[url] { return cached }
+        let palette = Palette(colors: await meta.colors, mesh: await meta.meshColors)
+        if let url = meta.audioURL { store(palette, for: url) }
+        return palette
+    }
+
+    private func store(_ palette: Palette, for url: URL) {
+        // Its wash picture, ready before any page draws it.
+        MeshWashCache.prepare(palette.mesh)
+        // Oldest out, one at a time. Emptying the whole cache at the limit
+        // also dropped the playing track's and its neighbours' colours — the
+        // next swipe then drew the blurred-cover stand-in.
+        if palettes[url] == nil {
+            paletteOrder.append(url)
+            while paletteOrder.count > 16 { palettes[paletteOrder.removeFirst()] = nil }
+        }
+        palettes[url] = palette
+    }
+
+    /// One track's colours (no-op if cached / in flight), extracted off the
+    /// main thread at low priority.
+    private func loadPalette(_ id: MediaID) async {
+        guard let meta = meta(for: id), let url = meta.audioURL,
+              palettes[url] == nil, !paletteLoads.contains(url) else { return }
+        paletteLoads.insert(url)
+        defer { paletteLoads.remove(url) }
+        let span = PerfProbe.shared.begin("palette.neighbor", meta.title) // PERF-PROBE (temporary)
+        defer { PerfProbe.shared.end(span) }
+        let palette = await Task.detached(priority: .utility) {
+            Palette(colors: await meta.colors, mesh: await meta.meshColors)
+        }.value
+        store(palette, for: url)
+    }
+
+    /// The track whose colours the background shows (crossfade finished).
+    private(set) var paletteURL: URL?
+
+    /// The player background is fully showing `id`'s colours.
+    func paletteReady(for id: MediaID) -> Bool {
+        guard let url = player?.mediaState?.metaOfMedia(withID: id)?.audioURL else { return true }
+        return url == paletteURL
+    }
+
+    /// Settings → "Covers only": never show videos, only covers.
+    var coversOnly: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.coversOnly) }
+
+    /// `id` is a video track whose video WILL be shown (not "Covers only").
+    func showsVideo(for id: MediaID) -> Bool {
+        guard !coversOnly, let url = player?.mediaState?.metaOfMedia(withID: id)?.audioURL else { return false }
+        return MediaPlayer.isVideoURL(url)
+    }
+
+    /// The first frame of `id`'s video, once loaded (nil for audio tracks,
+    /// and with "Covers only" on).
+    func videoPoster(for id: MediaID) -> VideoPoster? {
+        guard !coversOnly, let url = player?.mediaState?.metaOfMedia(withID: id)?.audioURL else { return nil }
+        return videoPosters[url]
+    }
+
+    /// A video track's first frame, so the full-screen feed can slide the
+    /// NEXT video in as a full page (like the playing one) instead of a small
+    /// cover square — and hold that frame until the real video is drawing.
+    struct VideoPoster {
+        let image: UIImage
+        var isPortrait: Bool { image.size.height > image.size.width * 1.05 }
+    }
+    /// Keyed by the track's media URL.
+    private(set) var videoPosters: [URL: VideoPoster] = [:]
+    @ObservationIgnored private var posterLoads: Set<URL> = []
+    @ObservationIgnored private var posterOrder: [URL] = []
+    /// The neighbours' read-ahead (first frames, colours), started once the
+    /// track has settled; replaced on every change.
+    @ObservationIgnored private var neighborWarmup: Task<Void, Never>?
 
     var state: MediaPlayerState = .paused(media: .none)
     /// True while the current track is loading/buffering (no audio yet) — the UI
@@ -51,6 +154,26 @@ final class PlayerController {
     /// colours. Empty → the plain gradient wash.
     var meshColors: [Color] = []
     var progress: PlaybackProgress?
+    /// Playback ticks (10 a second) are kept off the screen for `seconds`,
+    /// then the newest one lands. For short animations of the whole player
+    /// (the full-screen toggle): every tick that redrew the scrubber
+    /// mid-animation made that frame jump a step ahead and the next one
+    /// repeat it — a stutter every 6th frame, on every toggle. The scrubber
+    /// pauses for the hold and glides to the right spot after.
+    func holdProgress(for seconds: Double) {
+        progressHoldUntil = CACurrentMediaTime() + seconds
+        progressHoldTask?.cancel()
+        progressHoldTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled else { return }
+            if let held = self.heldProgress, !self.isScrubbing { self.progress = held }
+            self.heldProgress = nil
+        }
+    }
+
+    @ObservationIgnored fileprivate var progressHoldUntil: CFTimeInterval = 0
+    @ObservationIgnored fileprivate var heldProgress: PlaybackProgress?
+    @ObservationIgnored fileprivate var progressHoldTask: Task<Void, Never>?
     var isScrubbing: Bool = false
     var nowPlayingMeta: MediaMeta?
     var audioEffects: AudioEffects = .default
@@ -73,6 +196,29 @@ final class PlayerController {
     var persistAudioEdits: Bool = false
     var showingEffectsSheet: Bool = false
     var trackDetail: ApiTrackDetail?
+
+    /// The DISPLAYED track is marked AI-generated (`tracks.is_ai`). Set in the
+    /// same step as `display` (from `aiByTrackId`, filled by the neighbours'
+    /// detail read-ahead), so the title's "AI-generated" label arrives WITH
+    /// the title on a skip. Keying it off `trackDetail` flashed it: that's
+    /// cleared on every change and refetched async, so the label dropped
+    /// out and faded back in even between two AI tracks.
+    private(set) var displayIsAI = false
+    /// Which track `display` shows (lowercased id) — late detail updates
+    /// `displayIsAI` only for it.
+    @ObservationIgnored private var displayedTrackId: String?
+    /// `tracks.is_ai` per track id (lowercased), from every detail fetched —
+    /// the current track's and the read-ahead's.
+    @ObservationIgnored private var aiByTrackId: [String: Bool] = [:]
+
+    /// Records a fetched detail's AI flag; updates the label if it's for the
+    /// displayed track (a track whose detail wasn't read ahead).
+    private func noteAI(_ detail: ApiTrackDetail) {
+        let id = detail.trackId.lowercased()
+        let isAI = detail.isAi == true
+        aiByTrackId[id] = isAI
+        if id == displayedTrackId, displayIsAI != isAI { displayIsAI = isAI }
+    }
     /// Saved state reads the shared LibraryStore — the single bookmark truth —
     /// so a save/unsave made on any list is reflected here instantly (and vice
     /// versa). Workspace files aren't tracks and are never "saved".
@@ -98,6 +244,29 @@ final class PlayerController {
     var currentFileId: String?
     /// Set to request the player auto-expand (e.g. tapping a workspace file).
     var pendingExpand = false
+    /// Set to request the expanded player collapse (the file player's chevron).
+    var pendingCollapse = false
+    /// The open player covers the whole screen (fully open, not being pulled
+    /// down) — the app under it stops rendering then (see OverlaidRootView).
+    var coversScreen = false
+
+    /// The on-disk copy of the playing item's audio (see MediaPlayer.localFile).
+    func localAudioFile(for url: URL) -> URL? { player?.localFile(for: url) }
+
+    /// The audio link of workspace file `fileId` — looked up from the queue
+    /// itself, never `nowPlayingMeta` (that lags a beat behind a skip, and
+    /// pairing the new file with the old link once drew — and saved — the
+    /// previous file's waveform as this one's).
+    func audioURL(forFileId fileId: String) -> URL? {
+        guard let mediaId = fileIdByMediaId.first(where: { $0.value == fileId })?.key else { return nil }
+        return player?.mediaState?.metaOfMedia(withID: MediaID(mediaId))?.audioURL
+    }
+
+    /// A fetchable link for `url` (signs placeholder links like playback does).
+    func fetchableURL(for url: URL) async -> URL? {
+        if let resolve = player?.resolveMediaURL { return await resolve(url) }
+        return url
+    }
     /// Track-About payload for the centered glass modal. Set by the info strip;
     /// RENDERED BY OverlaidRootView as an in-hierarchy overlay — a material
     /// inside a fullScreenCover can't blur through the presentation boundary,
@@ -281,8 +450,10 @@ final class PlayerController {
         player?.forward()
     }
 
-    func onBackward() {
-        player?.backward()
+    /// `alwaysPrevious`: go to the previous item even when more than 3s in
+    /// (instead of restarting the current one).
+    func onBackward(alwaysPrevious: Bool = false) {
+        player?.backward(alwaysPrevious: alwaysPrevious)
     }
 
     /// Straight to the previous track (no restart-if-3s-in) — the full-screen
@@ -321,6 +492,12 @@ final class PlayerController {
         showingQueue = false
         pendingProfileNavigation = nil
         pendingExpand = false
+    }
+
+    /// The playhead right now, to the millisecond — for marking a moment
+    /// (a comment's start / end). `progress` lags it by up to a tick.
+    var currentTime: TimeInterval {
+        player?.currentTime ?? progress?.elapsedTime ?? 0
     }
 
     func seek(to time: TimeInterval) {
@@ -403,10 +580,23 @@ private extension PlayerController {
 
     private func observeMediaPlayerState() {
         guard let player else { return }
+        // Inline audio starting pauses the main player (ExclusiveAudio).
+        ExclusiveAudio.shared.pauseMainPlayer = { [weak self] in
+            guard let self, self.state.isPlaying else { return }
+            self.onPlayPause()
+        }
         cancellables.removeAll()
         player.$state
             .sink { [weak self] state in
                 guard let self else { return }
+                // One sound at a time: starting the main player stops any
+                // inline clip / voice note / sample preview (ExclusiveAudio).
+                if state.isPlaying, !self.state.isPlaying { ExclusiveAudio.shared.mainPlayerStarted() }
+                // PERF-PROBE (temporary)
+                if state.currentMediaID != self.state.currentMediaID {
+                    let meta = state.currentMediaID.flatMap { self.meta(for: $0) }
+                    PerfProbe.shared.mark("track.change", "\(meta?.title ?? "?") video=\(meta?.audioURL.map(MediaPlayer.isVideoURL) ?? false)")
+                }
                 self.state = state
                 // Whether the current queue item is a workspace file (vs a track).
                 self.currentFileId = self.fileIdByMediaId[state.currentMediaID?.value ?? ""]
@@ -427,6 +617,20 @@ private extension PlayerController {
             .sink { [weak self] avPlayer in self?.observeVideoReadiness(avPlayer) }
             .store(in: &cancellables)
 
+        // "Covers only" flipped in Settings: redraw the playing track now
+        // (cover ⇄ video), not at the next track.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in UserDefaults.standard.bool(forKey: SettingsKeys.coversOnly) }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak player] _ in
+                guard let self, let player else { return }
+                Task { await self.updateDisplay(withMeta: player.nowPlayingMeta, avPlayer: player.avPlayer) }
+                self.preloadNeighbors()
+            }
+            .store(in: &cancellables)
+
         player.$nowPlayingMeta
             .combineLatest(player.$avPlayer)
             .sink { [weak self] meta, avPlayer in
@@ -445,6 +649,11 @@ private extension PlayerController {
                     self.linkRetriedMediaIDs.remove(id)
                 }
                 guard !self.isScrubbing else { return }
+                // Held (see `holdProgress`): keep the newest tick for later.
+                if CACurrentMediaTime() < self.progressHoldUntil {
+                    self.heldProgress = prog
+                    return
+                }
                 self.progress = prog
             }
             .store(in: &cancellables)
@@ -472,7 +681,7 @@ private extension PlayerController {
     /// arrives a beat before the first frame draws, which showed a black box
     /// between the cover and the video.
     func observeVideoReadiness(_ avPlayer: AVPlayer?) {
-        videoReady = false
+        videoPlaying = false
         guard let avPlayer else {
             videoReadyObservation = nil
             return
@@ -500,13 +709,17 @@ private extension PlayerController {
             }
             .switchToLatest()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] ready in self?.videoReady = ready }
+            .sink { [weak self] ready in
+                if ready { PerfProbe.shared.mark("video.ready") } // PERF-PROBE (temporary)
+                self?.videoPlaying = ready
+            }
     }
 
     func updateDisplay(withMeta meta: MediaMeta?, avPlayer: AVPlayer?) async {
         nowPlayingMeta = meta
         if let meta {
-            let isVideo = meta.audioURL.map(MediaPlayer.isVideoURL) ?? false
+            // "Covers only": a video track is displayed exactly like audio.
+            let isVideo = !coversOnly && (meta.audioURL.map(MediaPlayer.isVideoURL) ?? false)
 
             let albumArtwork: Artwork = .placeholder(meta.artwork, name: meta.title)
             let artwork: Artwork
@@ -516,6 +729,10 @@ private extension PlayerController {
                 artwork = albumArtwork
             }
 
+            // The player publishes the meta with its state already on this
+            // track, so its id is the displayed one.
+            let shownId = player?.state.currentMediaID?.value
+            let trackKey = shownId.flatMap { fileIdByMediaId[$0] == nil ? $0.lowercased() : nil }
             display = .init(
                 artwork: artwork,
                 albumArtwork: albumArtwork,
@@ -523,6 +740,9 @@ private extension PlayerController {
                 subtitle: meta.artist ?? "",
                 isVideoTrack: isVideo
             )
+            // Same step as `display`: the label rides the title's transition.
+            displayedTrackId = trackKey
+            displayIsAI = trackKey.flatMap { aiByTrackId[$0] } ?? false
 
             // Load the video's real (rotation-corrected) aspect so the expanded
             // player can go full-bleed for portrait clips.
@@ -541,22 +761,47 @@ private extension PlayerController {
                                let aspect = await Self.loadVideoAspect(item) {
                                 guard let self, self.nowPlayingMeta?.audioURL == token else { return }
                                 self.videoAspect = aspect
+                                self.videoAspectURL = token
                                 return
                             }
                             try? await Task.sleep(for: .milliseconds(350))
                             guard let self, self.nowPlayingMeta?.audioURL == token else { return }
                         }
+                        // Never resolved: show the video anyway (in whatever
+                        // layout the last aspect gives) rather than hide it.
+                        guard let self, self.nowPlayingMeta?.audioURL == token else { return }
+                        self.videoAspectURL = token
                     }
                 }
             } else {
                 // Confirmed a non-video track → not full screen.
                 videoAspect = nil
+                videoAspectURL = nil
             }
 
-            colors = await meta.colors
-            meshColors = await meta.meshColors
+            // Read-ahead tracks already have theirs (see `loadPalette`).
+            let paletteSpan = PerfProbe.shared.begin("palette.current", meta.title) // PERF-PROBE (temporary)
+            let palette = await palette(for: meta)
+            PerfProbe.shared.end(paletteSpan)
+            let newColors = palette.colors
+            let newMesh = palette.mesh
+            // A newer track may have landed while the palette was extracted.
+            guard nowPlayingMeta?.audioURL == meta.audioURL else { return }
+            colors = newColors
+            meshColors = newMesh
+            // "Ready" once the background has finished its 0.5s crossfade to
+            // these colours — a swipe's page lifts only then, never onto the
+            // previous track's mesh or a half-blend.
+            let url = meta.audioURL
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(550))
+                guard let self, self.nowPlayingMeta?.audioURL == url else { return }
+                self.paletteURL = url
+            }
         } else {
             display = .placeholder
+            displayedTrackId = nil
+            displayIsAI = false
             nowPlayingMeta = nil
             // Don't clear videoAspect here — meta goes momentarily nil between
             // tracks, and clearing would bounce a full-screen video's panel up. The
@@ -589,16 +834,121 @@ private extension PlayerController {
     /// next two items, and the next two tracks' details (the RPC is cached,
     /// so landing on them reads from memory). Audio for the next two is
     /// prefetched by the player itself.
+    /// Grabs the first frame of each video among `ids` (once per URL).
+    private func loadVideoPosters(_ ids: [MediaID]) {
+        for id in ids {
+            Task { [weak self] in await self?.loadVideoPoster(id) }
+        }
+    }
+
+    /// One video's first frame (no-op if cached / in flight / not a video).
+    private func loadVideoPoster(_ id: MediaID) async {
+        guard !coversOnly, let url = meta(for: id)?.audioURL, MediaPlayer.isVideoURL(url),
+              videoPosters[url] == nil, !posterLoads.contains(url) else { return }
+        posterLoads.insert(url)
+        defer { posterLoads.remove(url) }
+        let span = PerfProbe.shared.begin("poster", meta(for: id)?.title ?? "?") // PERF-PROBE (temporary)
+        defer { PerfProbe.shared.end(span) }
+        // 1. Saved from an earlier visit (survives relaunches): instant.
+        let key = "video-poster|" + url.absoluteString
+        if let saved = await Self.savedPoster(key) {
+            storePoster(saved, for: url)
+            return
+        }
+        // 2. The video file itself if it's already on disk (played or read
+        //    ahead) — no network. 3. Otherwise the remote file: queue URLs
+        //    are `volspire-media://`, signed like playback does.
+        let source: URL?
+        if let local = player?.cachedFile(for: url) {
+            source = local
+        } else if let resolve = player?.resolveMediaURL {
+            source = await resolve(url)
+        } else {
+            source = url
+        }
+        guard let source, let image = await Self.firstFrame(of: source) else { return }
+        storePoster(image, for: url)
+        // Kept on disk as a JPEG, so the next visit skips the decode (and,
+        // for a remote video, the download of its first chunk).
+        if let data = image.jpegData(compressionQuality: 0.82) {
+            try? await KingfisherManager.shared.cache.storeToDisk(data, forKey: key)
+        }
+    }
+
+    private func storePoster(_ image: UIImage, for url: URL) {
+        // Oldest out, one at a time (a screen-sized frame each). Emptying the
+        // lot at the limit also dropped the neighbours' frames — the next
+        // swipe to a video then showed black until its frame reloaded.
+        if videoPosters[url] == nil {
+            posterOrder.append(url)
+            while posterOrder.count > 8 { videoPosters[posterOrder.removeFirst()] = nil }
+        }
+        videoPosters[url] = VideoPoster(image: image)
+    }
+
+    /// A first frame saved by `loadVideoPoster`, read from disk only (kept
+    /// out of the image memory cache — `videoPosters` is the memory copy).
+    private static func savedPoster(_ key: String) async -> UIImage? {
+        await withCheckedContinuation { continuation in
+            KingfisherManager.shared.cache.retrieveImageInDiskCache(forKey: key) { result in
+                continuation.resume(returning: (try? result.get()) ?? nil)
+            }
+        }
+    }
+
+    /// The frame playback starts on (t = 0), rotation-corrected, at screen size.
+    static func firstFrame(of url: URL) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        let px = UIScreen.size.height * UIScreen.displayScale
+        generator.maximumSize = CGSize(width: px, height: px)
+        guard let cgImage = try? await generator.image(at: .zero).image else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
     private func preloadNeighbors() {
-        guard let player, state.currentMediaID != nil else { return }
-        let offsets = [1, 2, -1]
-        let covers = offsets.compactMap { player.neighborMeta($0)?.artwork }
+        guard let player, let current = state.currentMediaID else { return }
+        // Neighbours of OUR `state`: this runs inside the player's `$state`
+        // sink, which fires BEFORE the player's own `state` updates — its
+        // `neighborID(_:)` / `neighborMeta(_:)` still answer for the previous
+        // track (the next cover was never prefetched: a placeholder on skip).
+        let neighbor = { (offset: Int) in player.neighborID(of: current, offset) }
+        // The playing track's own first frame: right away.
+        loadVideoPosters([current])
+        // The neighbours' colours and first frames go one at a time at low
+        // priority (never all at once: several remote video decodes together
+        // compete with whatever is animating). Nearest first; two ahead, so a
+        // second swipe straight after the first still lands on a picture.
+        let neighbors = [1, -1, 2].compactMap(neighbor)
+        // Colours first and right away, two tracks ahead: they're cheap
+        // (~45 ms each, off the main thread), and a second swipe straight
+        // after the first lands on a page that needs them — without them it
+        // drew the blurred-cover stand-in, then switched to the wash.
+        let paletteAhead = [1, 2, -1].compactMap(neighbor)
+        neighborWarmup?.cancel()
+        neighborWarmup = Task(priority: .utility) { [weak self] in
+            for id in paletteAhead {
+                guard !Task.isCancelled, let self else { return }
+                await self.loadPalette(id)
+            }
+            PerfProbe.shared.mark("neighbors.warmup") // PERF-PROBE (temporary)
+            for id in neighbors {
+                guard !Task.isCancelled, let self else { return }
+                await self.loadVideoPoster(id)
+            }
+        }
+        let covers = [1, 2, -1].compactMap(neighbor).compactMap { meta(for: $0)?.artwork }
         ArtworkView.prefetch(covers, side: RegularNowPlaying.coverSide)
-        let ids = [1, 2].compactMap { player.neighborID($0)?.value }
+        let ids = [1, 2].compactMap(neighbor).map(\.value)
             .filter { fileIdByMediaId[$0] == nil && $0 != state.currentMediaID?.value }
         guard !ids.isEmpty else { return }
-        Task { [supabaseService] in
-            for id in ids { _ = try? await supabaseService.getTrackMetadata(trackId: id) }
+        Task { [weak self, supabaseService] in
+            for id in ids {
+                // Also learns each one's AI flag, so the label is ready on landing.
+                if let detail = try? await supabaseService.getTrackMetadata(trackId: id) {
+                    self?.noteAI(detail)
+                }
+            }
         }
     }
 
@@ -642,6 +992,7 @@ private extension PlayerController {
         Task {
             do {
                 let detail = try await supabaseService.getTrackMetadata(trackId: trackId)
+                noteAI(detail)
                 // Write only if this track is STILL the one playing — guard against the
                 // CURRENT media id (what `detailLoaded` compares), not the last-requested
                 // one, so a superseded fetch can't leave the strip stuck shimmering.

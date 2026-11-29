@@ -50,6 +50,13 @@ enum FeatureFlags {
     /// the list rows. false = back to `WorkspaceFolderRow`.
     static let workspaceFolderGrid = true
 
+    /// Experiment (2026-11-27): the iOS 26 minimizing tab bar — scrolling
+    /// down collapses the bar to the selected tab's icon in a glass circle
+    /// (the mini-player slides into the row beside it); scrolling up, reaching
+    /// the top, or tapping the circle brings it back. false = the bar never
+    /// collapses.
+    static let minimizingTabBar = false
+
     /// Native MilkDrop-style visualizer in the expanded player (full-bleed
     /// behind the controls via the sparkles button; quality toggle in
     /// Settings). Built as a POC — fully working, parked behind this flag.
@@ -57,12 +64,13 @@ enum FeatureFlags {
     /// Settings row, and the audio tap.
     static let visualizer = false
 
-    /// Profile banner photos. Parked (2026-10-24): off = every profile hero
-    /// shows the username mesh, and the banner pickers in sign-up and Edit
-    /// Profile are hidden. Stored banners stay in the database untouched —
-    /// flip to true to bring the whole feature back. Mirrors the web's
-    /// `FEATURES.profileBanners`.
-    static let profileBanners = false
+    /// Profile banner photos ("covers"). Parked 2026-10-24, back ON
+    /// 2026-11-21 to try with the redesigned profile hero: a cover runs
+    /// behind the top of the profile, the avatar across its faded edge. Off =
+    /// every hero shows the username wash, and the banner pickers in sign-up
+    /// and Edit Profile are hidden. Stored banners stay in the database
+    /// either way. Mirrors the web's `FEATURES.profileBanners` (still off).
+    static let profileBanners = true
 }
 
 /// UserDefaults keys for user-configurable settings (shared between the
@@ -73,6 +81,9 @@ enum SettingsKeys {
     static let visualizerLowPower = "visualizerLowPower"
     /// `DistanceUnit` raw value — how the Collab map's distances read.
     static let distanceUnit = "distanceUnit"
+    /// Bool — Settings → "Covers only": video tracks play like audio ones,
+    /// showing their cover; no video is ever drawn.
+    static let coversOnly = "coversOnly"
 }
 
 /// Settings → About → Distance. Defaults to the device's measurement system.

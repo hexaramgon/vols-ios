@@ -100,8 +100,9 @@ public extension Color {
     static let vText3 = Color.inkText(0.42)
     /// Disabled text (ink 0.25 / 0.5125).
     static let vText4 = Color.inkText(0.25)
-    /// Secondary-button label (ink 0.70 / 0.805).
-    static let vControlLabel = Color.inkText(0.70)
+    /// Secondary-button label — the grey buttons' text. Raised 2026-11-21
+    /// from ink 0.70 for more contrast on the control fill.
+    static let vControlLabel = Color.inkText(0.92)
 
     /// Inverse fill — the PrimaryButton capsule / white pill (= ink).
     static let vInverse = Color.vText
@@ -115,6 +116,9 @@ public extension Color {
     /// The single accent — solid #006BFC. Send actions + "already on" states
     /// (Following, Collaborator) only.
     static let vAccent = Color(red: 0, green: 0x6B / 255, blue: 0xFC / 255)
+    /// The accent, lightened (#4D9BFF) — "on" toggles over the dark player
+    /// (shuffle / repeat), where the full #006BFC reads too deep.
+    static let vAccentLight = Color(red: 0x4D / 255, green: 0x9B / 255, blue: 1)
     /// Labels on accent / red / green fills and text over artwork — always white.
     static let vOnColor = Color.white
     /// Labels on bright (amber) fills — #0D0D0D.

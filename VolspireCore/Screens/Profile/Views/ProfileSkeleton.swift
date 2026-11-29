@@ -2,8 +2,8 @@
 //  ProfileSkeleton.swift
 //  Volspire
 //
-//  Loading placeholder that mirrors the real profile layout — hero (avatar
-//  beside name, bio, stats, action buttons), tab bar, and the tracks tab
+//  Loading placeholder that mirrors the real profile layout — hero (band,
+//  avatar beside name, bio, stats, action buttons), tab bar, and the tracks tab
 //  (featured card + rows) — so content doesn't jump when it lands. Dark
 //  bones with an Airbnb-style shimmer sweep.
 //
@@ -35,7 +35,9 @@ struct ProfileSkeleton: View {
                         let r = proxy[avatar]
                         KFImage(url)
                             .loadDiskFileSynchronously()
-                            .downsampled(to: 84, fade: 0)
+                            // Same decode size as the hero's avatar: one cache
+                            // entry, so the real one is already there.
+                            .downsampled(to: ProfileHeroView.avatarSize, fade: 0)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: r.width, height: r.height)
@@ -56,61 +58,38 @@ struct ProfileSkeleton: View {
         .ignoresSafeArea(edges: .top)
     }
 
-    // MARK: - Hero (matches ProfileHeroView.content, bottom-left aligned)
+    // MARK: - Hero (matches ProfileHeroView: band, avatar across its edge)
 
     private var heroSkeleton: some View {
-        ZStack(alignment: .bottomLeading) {
-            // Neutral fallback wash — same shape the real hero uses before
-            // banner colours arrive.
-            LinearGradient(colors: [Color.vSurface, .vBase], startPoint: .top, endPoint: .bottom)
-
-            VStack(alignment: .leading, spacing: 30) {
-                HStack(alignment: .bottom, spacing: 16) {
+        ZStack(alignment: .topLeading) {
+            // Mirrors ProfileHeroView.content: identity, actions, about
+            // (role chips + bio), then the owner's Dashboard card.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 16) {
                     Circle()
                         .fill(bone)
-                        .frame(width: 84, height: 84)
+                        .frame(width: ProfileHeroView.avatarSize, height: ProfileHeroView.avatarSize)
                         // Seeded avatar covers this spot (bone hidden under it).
                         .opacity(seed?.avatarURL == nil ? 1 : 0)
                         .anchorPreference(key: SeedAnchors.self, value: .bounds) { [.avatar: $0] }
-                    if let seed {
-                        // The hero's own name column (ProfileHeroView
-                        // .darkContent): the name, then the location line
-                        // (its height is kept even when empty), so the
-                        // seeded name sits where the real one lands.
-                        VStack(alignment: .leading, spacing: 8) {
+                    // The hero's name column: the name, then the stats under
+                    // it, centred on the avatar — so a seeded name sits where
+                    // the real one lands.
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let seed {
                             heroName(seed.username)
                                 .opacity(0)
                                 .anchorPreference(key: SeedAnchors.self, value: .bounds) { [.name: $0] }
-                            HStack(spacing: 5) {
-                                LucideIcon(.mapPin, .xs)
-                                Text(verbatim: "Location").font(.appFootnote)
-                            }
-                            .opacity(0)
-                            .overlay(alignment: .leading) { capsuleBone(width: 110, height: 13) }
+                        } else {
+                            heroName("Username")
+                                .opacity(0)
+                                .overlay(alignment: .leading) { capsuleBone(width: 170, height: 22) }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            capsuleBone(width: 170, height: 24)
-                            capsuleBone(width: 110, height: 13)
+                        HStack(spacing: 20) {
+                            ForEach(0..<3, id: \.self) { _ in statBone }
                         }
-                        .padding(.bottom, 8)
-                        Spacer(minLength: 0)
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    fullWidthBone(height: 12)
-                    capsuleBone(width: 230, height: 12)
-                }
-
-                HStack(spacing: 20) {
-                    statBone
-                    statDivider
-                    statBone
-                    statDivider
-                    statBone
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 HStack(spacing: 8) {
@@ -118,29 +97,50 @@ struct ProfileSkeleton: View {
                     ForEach(0..<(isOwnProfile ? 1 : 2), id: \.self) { _ in
                         Capsule()
                             .fill(bone)
-                            .frame(height: CapsuleButtonLabel.heroHeight)
+                            .frame(height: ProfileHeroView.buttonHeight)
                             .frame(maxWidth: .infinity)
                     }
                     ForEach(0..<(isOwnProfile ? 2 : 1), id: \.self) { _ in
                         Circle()
                             .fill(bone)
-                            .frame(width: CapsuleButtonLabel.heroHeight, height: CapsuleButtonLabel.heroHeight)
+                            .frame(width: ProfileHeroView.buttonHeight, height: ProfileHeroView.buttonHeight)
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, 20)
+
+                // About: role chips + bio lines.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        capsuleBone(width: 64, height: 26)
+                        capsuleBone(width: 82, height: 26)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        fullWidthBone(height: 12)
+                        capsuleBone(width: 230, height: 12)
+                    }
+                }
+                .padding(.top, 18)
+
+                if isOwnProfile {
+                    // The Artist Dashboard card.
+                    RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                        .fill(bone)
+                        .frame(height: 56)
+                        .padding(.top, 18)
+                }
             }
             .padding(.horizontal, ViewConst.screenPaddings)
             .padding(.bottom, 16)
-            // The real hero's top clearance (status bar + nav row + 8), so
-            // the bones sit where the content lands.
-            .padding(.top, ViewConst.safeAreaInsets.top + 44 + 8)
+            // The real hero's top clearance, so the bones sit where the
+            // content lands.
+            .padding(.top, ViewConst.safeAreaInsets.top + ProfileHeroView.contentTop)
         }
     }
 
     /// The hero's name text, with its exact sizing rules (ProfileHeroView).
     private func heroName(_ name: String) -> some View {
         Text(name)
-            .font(.appTitleHero)
+            .font(ProfileHeroView.nameFont)
             .foregroundStyle(Color.vText)
             .lineLimit(1)
             .allowsTightening(true)
@@ -149,21 +149,10 @@ struct ProfileSkeleton: View {
     }
 
     private var statBone: some View {
-        HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(bone)
-                .frame(width: 16, height: 16)
-            VStack(alignment: .leading, spacing: 4) {
-                capsuleBone(width: 36, height: 14)
-                capsuleBone(width: 52, height: 10)
-            }
+        VStack(alignment: .leading, spacing: 5) {
+            capsuleBone(width: 30, height: 18)
+            capsuleBone(width: 60, height: 11)
         }
-    }
-
-    private var statDivider: some View {
-        Rectangle()
-            .fill(Color.vDivider)
-            .frame(width: 1, height: 28)
     }
 
     // MARK: - Tab bar (icon tabs + hairline, like ProfileTabBar)

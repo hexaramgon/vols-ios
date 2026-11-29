@@ -25,11 +25,11 @@ struct FloatingActionButton: View {
                         .foregroundStyle(Color.vOnInverse)
                 }
             }
-            // Ink circle + paper glyph (PrimaryButton's treatment); the shadow
-            // stays real black in both modes.
+            // Ink-tinted Liquid Glass circle + paper glyph (PrimaryButton's
+            // colours, iOS 26 material); glass brings its own depth, no shadow.
             .frame(width: 56, height: 56)
-            .background(Color.vInverse, in: Circle())
-            .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+            .contentShape(Circle())
+            .glassEffect(.regular.tint(Color.vInverse).interactive(), in: Circle())
         }
         .buttonStyle(.plain)
         .disabled(isBusy)

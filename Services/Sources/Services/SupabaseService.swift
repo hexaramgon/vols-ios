@@ -1873,16 +1873,20 @@ public final class SupabaseService: Sendable {
         return try await cachedRpc("get_track_comments", params: ["p_track_id": trackId], ttl: CacheTTL.short)
     }
 
+    /// A comment moment as stored: seconds, rounded to the millisecond.
+    static func commentMoment(_ seconds: Double) -> Double {
+        (max(0, seconds) * 1000).rounded() / 1000
+    }
+
     /// Posts a comment on a track via Supabase RPC function
     public func postComment(content: String, trackId: String, parentId: String? = nil, timestampSeconds: Double? = nil, timestampEndSeconds: Double? = nil) async throws {
         let params: [String: Any?] = [
             "p_content": content,
             "p_track_id": trackId,
             "p_parent_id": parentId, // explicitly NULL when not replying
-            // The RPC params are `integer` — send whole seconds, not a Double
-            // (a JSON float like `8.0` fails the cast to integer).
-            "p_timestamp_seconds": timestampSeconds.map { Int($0) },
-            "p_timestamp_end_seconds": timestampEndSeconds.map { Int($0) }
+            // Seconds to the millisecond (the columns are numeric(9,3)).
+            "p_timestamp_seconds": timestampSeconds.map(Self.commentMoment),
+            "p_timestamp_end_seconds": timestampEndSeconds.map(Self.commentMoment)
         ]
         try await executeRpc("post_comment", params: params as [String: Any])
         // Invalidate cached comments for this track
@@ -1916,9 +1920,9 @@ public final class SupabaseService: Sendable {
             "p_file_id": fileId,
             "p_content": content,
             "p_parent_id": parentId,
-            // Integer params — send whole seconds, not a Double (see postComment).
-            "p_timestamp_seconds": timestampSeconds.map { Int($0) },
-            "p_timestamp_end_seconds": timestampEndSeconds.map { Int($0) }
+            // Seconds to the millisecond (see postComment).
+            "p_timestamp_seconds": timestampSeconds.map(Self.commentMoment),
+            "p_timestamp_end_seconds": timestampEndSeconds.map(Self.commentMoment)
         ]
         try await executeRpc("add_file_comment", params: params as [String: Any])
         await cache.remove(APICache.key("get_file_comments", params: ["p_file_id": fileId]))

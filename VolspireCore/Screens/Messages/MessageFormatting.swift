@@ -37,6 +37,21 @@ enum MessageTime {
     /// matching the web's `parseUtc`).
     static func parse(_ iso: String?) -> Date? {
         guard let iso, !iso.isEmpty else { return nil }
+        // Rows re-parse their timestamp on every redraw (comment lists
+        // rebuild often); ISO parsing is slow enough to show in profiles.
+        if let hit = parsed.object(forKey: iso as NSString) { return hit as Date }
+        let date = parseUncached(iso)
+        if let date { parsed.setObject(date as NSDate, forKey: iso as NSString) }
+        return date
+    }
+
+    nonisolated(unsafe) private static let parsed: NSCache<NSString, NSDate> = { // NSCache is thread-safe
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 2000
+        return cache
+    }()
+
+    private static func parseUncached(_ iso: String) -> Date? {
         let hasTZ = iso.contains("Z") || iso.contains("z")
             || tzSuffix.firstMatch(in: iso, range: NSRange(iso.startIndex..., in: iso)) != nil
         let normalized = hasTZ ? iso : iso + "Z"

@@ -14,10 +14,11 @@
 import SwiftUI
 
 public struct InkToggleStyle: ToggleStyle {
-    /// 1 = the web's 44×24 switch; larger for a roomier row.
+    /// 1 = the web's 44×24 switch. Every toggle in the app uses the one
+    /// default size (1.25× — 55×30), so they all match.
     let scale: CGFloat
 
-    public init(scale: CGFloat = 1) { self.scale = scale }
+    public init(scale: CGFloat = 1.25) { self.scale = scale }
 
     public func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 12) {

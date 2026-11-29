@@ -27,8 +27,15 @@ struct NowPlayingCommentsPanel: View {
     /// The panel is on screen (swiped to / Comments tapped) — load right away.
     /// Off screen it waits for the track to settle first (see `.task` below).
     var isActive: Bool = false
+    /// Follow the app's light / dark theme (the workspace file player's
+    /// sheet) instead of the track player's always-dark look.
+    var followsTheme: Bool = false
 
     @Environment(PlayerController.self) var controller
+    @Environment(\.colorScheme) private var appScheme
+    /// The panel's ink: pure white on the dark player, the theme's text colour
+    /// otherwise.
+    private var ink: Color { followsTheme ? .vText : .white }
     private let topAnchor = "comments-top"
     /// Comment whose options sheet (report / delete) is showing — opened by a
     /// long-press on the row, or the own-comment "…".
@@ -61,12 +68,13 @@ struct NowPlayingCommentsPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            commentsList
-        }
-        .environment(\.colorScheme, .dark)
-        .foregroundStyle(.white)
+        // The header rides over the list as a `safeAreaBar`: comments start
+        // below it and scroll under it with the soft iOS 26 scroll-edge blur.
+        commentsList
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .safeAreaBar(edge: .top, spacing: 0) { header }
+        .environment(\.colorScheme, followsTheme ? appScheme : .dark)
+        .foregroundStyle(ink)
         // The panel lives in the pager, mounted whenever the player is
         // expanded. Off screen, comments load only once the track has settled
         // for a moment — flicking through tracks (feed swipe, skips) fires no
@@ -89,6 +97,7 @@ struct NowPlayingCommentsPanel: View {
             CommentOptionsSheet(
                 comment: comment,
                 isOwn: model.isOwn(comment),
+                alwaysDark: !followsTheme,
                 onReply: { model.reply(to: comment) },
                 onReport: { pendingReportComment = comment },
                 onDelete: { model.delete(commentId: comment.commentId, trackId: currentTrackId, fileId: currentFileId) }
@@ -101,7 +110,7 @@ struct NowPlayingCommentsPanel: View {
                 targetType: currentFileId != nil ? .fileComment : .trackComment,
                 targetId: comment.commentId,
                 subject: comment.user.username.map { "@\($0)" } ?? "Comment",
-                alwaysDark: true
+                alwaysDark: !followsTheme
             )
         }
     }
@@ -122,10 +131,10 @@ struct NowPlayingCommentsPanel: View {
             HStack(spacing: 6) {
                 Text(commentsTitle)
                     .font(.appSubheadlineSemibold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ink)
                     .monospacedDigit()
                 if model.isLoading {
-                    ProgressView().tint(.white.opacity(0.4)).scaleEffect(0.7)
+                    ProgressView().tint(ink.opacity(0.4)).scaleEffect(0.7)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -206,7 +215,7 @@ struct NowPlayingCommentsPanel: View {
                     if model.comments.isEmpty && !model.isLoading {
                         Text("No comments yet — be the first.")
                             .font(.appSubheadline)
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(ink.opacity(0.4))
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 40)
                     }
@@ -264,10 +273,18 @@ struct NowPlayingCommentsPanel: View {
                     restListMaxY = $0.maxY
                 }
             }
-            // Soft bottom edge: comments dissolve out over the last ~32pt
-            // instead of hard-clipping at the card's bottom.
+            // Soft edges, top and bottom. Top: comments scrolling up dissolve
+            // over the list's first 24pt, under the header, instead of cutting
+            // off in a hard line. (The `.soft` scroll-edge effect can't do it
+            // here: it blends into the page background, and this list has
+            // none — the player's mesh shows through.) At rest the first
+            // comment sits 29pt down (12 padding + anchor + 16 spacing), so
+            // the fade never dims it. Bottom: they dissolve over the last
+            // ~32pt instead of hard-clipping at the card's bottom.
             .mask(
                 VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 24)
                     Rectangle().fill(.black)
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                         .frame(height: 32)
@@ -340,24 +357,24 @@ struct NowPlayingCommentsPanel: View {
                     Button { openProfile(comment.user.userId) } label: {
                         Text(comment.user.username ?? "Unknown")
                             .font(.appLabel)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(ink.opacity(0.7))
                     }
                     .buttonStyle(.plain)
                     if let ts = comment.timestampSeconds {
                         Button { controller.seek(to: ts) } label: {
                             Text(ts.asTimeString(style: .positional))
-                                .font(.appMicroSemibold)
+                                .font(.appCaption2Semibold)
                                 .monospacedDigit()
-                                .foregroundStyle(.white)
+                                .foregroundStyle(ink)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.white.opacity(0.18), in: Capsule())
+                                .background(ink.opacity(0.18), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                     Text(relativeTime(from: comment.createdAt))
-                        .font(.appCaption2)
-                        .foregroundStyle(.white.opacity(0.3))
+                        .font(.appCaptionCompact)
+                        .foregroundStyle(ink.opacity(0.3))
                 }
                 ExpandableText(comment.content, textColor: .vText)
 
@@ -373,7 +390,7 @@ struct NowPlayingCommentsPanel: View {
         // opened from the live comment toast.
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.white.opacity(optionsComment?.id == comment.id ? 0.09
+                .fill(ink.opacity(optionsComment?.id == comment.id ? 0.09
                                      : (model.highlightedCommentId == comment.id
                                         || model.replyingTo?.id == comment.id) ? 0.12 : 0))
                 // Only the wash animates — on the whole row this animation
@@ -443,6 +460,7 @@ struct NowPlayingCommentsPanel: View {
 private struct CommentOptionsSheet: View {
     let comment: ApiTrackComment
     let isOwn: Bool
+    var alwaysDark = true
     let onReply: () -> Void
     let onReport: () -> Void
     /// Runs once the Delete confirm (the centered modal) is accepted.
@@ -491,7 +509,7 @@ private struct CommentOptionsSheet: View {
             .confirmModal($pendingConfirm)
         }
         .selfSizedDetent()
-        .sheetBackground(alwaysDark: true)
+        .sheetBackground(alwaysDark: alwaysDark)
     }
 }
 

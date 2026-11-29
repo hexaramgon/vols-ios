@@ -351,14 +351,9 @@ struct AuthWizardBackBar: View {
     var body: some View {
         HStack {
             if canGoBack {
-                Button(action: onBack) {
-                    LucideIcon(.chevronLeft, size: ViewConst.backIconSize)
-                        .foregroundStyle(Color.vText)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .disabled(disabled)
+                GlassBackButton(action: onBack)
+                    .accessibilityLabel("Back")
+                    .disabled(disabled)
             }
             Spacer()
         }

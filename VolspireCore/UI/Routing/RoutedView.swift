@@ -76,8 +76,8 @@ struct RoutedView: View {
             AnalyticsScreen()
         case .network:
             NetworkScreen()
-        case let .release(releaseId, title):
-            ReleaseDetailScreen(releaseId: releaseId, title: title)
+        case let .release(releaseId, title, preview):
+            ReleaseDetailScreen(releaseId: releaseId, title: title, preview: preview)
         }
     }
 }

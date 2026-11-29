@@ -39,6 +39,7 @@ struct NotificationsScreen: View {
             content
                 .loadingCrossfade(viewModel.loadingState)
         }
+        .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         .appNavBar(title: "Notifications", subtitle: newCaption) { dismiss() }
         .refreshable { await viewModel.refresh() }

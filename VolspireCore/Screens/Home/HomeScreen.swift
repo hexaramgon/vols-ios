@@ -255,6 +255,7 @@ private struct ExploreTabScroll<Content: View>: View {
         ScrollView {
             content
         }
+        .minimizesTabBarOnScroll()
         .scrollPosition($position)
         .scrollIndicators(.hidden)
         .refreshable { await refresh() }
@@ -353,7 +354,11 @@ struct ExploreHeaderBand<Actions: View>: View {
                     .foregroundStyle(Color.vText)
                     .padding(.leading, 9)
                 Spacer(minLength: 0)
-                actions()
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) { actions() }
+                        .environment(\.inGlassBar, true)
+                }
+                .padding(.vertical, 2)
             }
             .padding(.horizontal, ViewConst.screenPaddings - 9)
             .opacity(1 - Double(state.hidden / max(state.rowHeight, 1)))
@@ -368,12 +373,10 @@ struct ExploreHeaderBand<Actions: View>: View {
             .padding(.horizontal, 4)
         }
         .background {
-            ZStack(alignment: .bottom) {
-                Rectangle().fill(.ultraThinMaterial)
-                Color.vBase.opacity(0.7)
-                Rectangle().fill(Color.vDivider).frame(height: 1)
-            }
-            .ignoresSafeArea(edges: .top)
+            // iOS 26 soft scroll-edge blur (runs a little below the band
+            // and fades out) instead of a frosted panel + hairline.
+            ScrollEdgeBackdrop()
+                .ignoresSafeArea(edges: .top)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
         // Slide the whole band (its blur runs to the screen top, so the status

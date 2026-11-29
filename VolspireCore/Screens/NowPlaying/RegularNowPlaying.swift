@@ -6,7 +6,9 @@
 
 import DesignSystem
 import MediaLibrary
+import Player
 import Kingfisher
+import SharedUtilities
 import SwiftUI
 
 struct RegularNowPlaying: View {
@@ -43,8 +45,13 @@ struct RegularNowPlaying: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if renderContent {
-                // ONE tree for tracks and workspace files alike: artwork ⇄ comments
+            if renderContent, isWorkspaceFile {
+                // A workspace file gets its own player: zoomed scrolling
+                // waveform, comments on it, minimal controls (FilePlayerView).
+                FilePlayerView(model: commentsModel, drag: drag, size: size)
+                    .transition(.opacity)
+            } else if renderContent {
+                // ONE tree for tracks: artwork ⇄ comments
                 // pager, then the controls. Files used to render a completely
                 // different branch (comments-only, `commentsOpen: true` hardcoded),
                 // so stepping between a folder's track and its file swapped the
@@ -56,6 +63,17 @@ struct RegularNowPlaying: View {
                     HStack(spacing: 0) {
                         mainPanel
                             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                            // Darkens the whole screen behind the comments as
+                            // they slide in: the list is white text, and over
+                            // a pale cover's colours it was hard to read.
+                            // Pinned to the screen (it doesn't slide with the
+                            // artwork) and under the comments + the controls.
+                            .overlay(alignment: .top) {
+                                CommentsScrim(drag: drag, panel: selectedPanel)
+                                    .frame(width: UIScreen.size.width, height: UIScreen.size.height)
+                                    .modifier(ScreenPinned(drag: drag, panel: selectedPanel))
+                                    .allowsHitTesting(false)
+                            }
 
                         NowPlayingCommentsPanel(
                             model: commentsModel,
@@ -75,8 +93,6 @@ struct RegularNowPlaying: View {
 
                 PlayerControls(
                     onComment: {
-                        // Locked to comments while a workspace file plays.
-                        guard model.currentFileId == nil else { return }
                         withAnimation(.smooth(duration: 0.32)) {
                             selectedPanel = selectedPanel == 1 ? 0 : 1
                         }
@@ -94,6 +110,8 @@ struct RegularNowPlaying: View {
                     .zIndex(1)
             }
         }
+        // The card's own coordinates — what `cardTopAligned` measures against.
+        .coordinateSpace(.named(PlayerCardSpace.name))
         // Grabber: only in full-screen mode, where a pull down from the top
         // is the one drag that dismisses (others page tracks) — it marks
         // that spot.
@@ -117,8 +135,7 @@ struct RegularNowPlaying: View {
         // one whose comments you opened — a plain collapse/expand keeps comments
         // where you left them.
         .onChange(of: model.state.currentMediaID?.value) { _, _ in
-            // Workspace files stay on their comments (locked there).
-            if selectedPanel != 0, model.currentFileId == nil {
+            if selectedPanel != 0 {
                 withAnimation(.smooth(duration: 0.32)) { selectedPanel = 0 }
             }
         }
@@ -334,11 +351,13 @@ private extension RegularNowPlaying {
             fullScreen: stageFullScreen,
             cornerRadius: expanded ? 10 : 7,
             albumOffset: stageFullScreen ? albumFullScreenOffset : 0,
-            videoOffset: stageFullScreen ? videoFullScreenOffset : 0
+            videoOffset: stageFullScreen ? videoFullScreenOffset : 0,
+            panelDrag: drag,
+            panel: selectedPanel
         )
-        // Normal layout: a track change crossfades. Full-screen: pages slide,
-        // never fade (a fade ghosted the old cover over the new one).
-        .animation(stageFullScreen ? nil : .smooth(duration: 0.3), value: stage.feedAnchor(current: model.state.currentMediaID))
+        // A track change is a clean cut (normal layout) or a slide (full
+        // screen) — never a crossfade, which ghosted one cover / video over
+        // another.
         // Entrance: the cover settles in a beat after the card expands, with a
         // gentle scale. Once per expansion (reset on collapse).
         .scaleEffect(coverEntranceDone ? 1 : 0.92)
@@ -446,28 +465,138 @@ private struct FeedCoverPager: View {
     /// Full-screen drop for an album square / a full-width video box.
     let albumOffset: CGFloat
     let videoOffset: CGFloat
+    /// The artwork ⇄ comments pager this slot rides in (see `ScreenPinned`).
+    let panelDrag: PlayerDragState
+    let panel: Int
 
     private struct Page: Identifiable {
         let id: MediaID
         let slot: Int
     }
 
+    /// Next / Previous (normal layout): the track being left, fading out
+    /// while the new one fades in — a very quick crossfade, not a hard cut.
+    @State private var outgoing: MediaID?
+    /// The centre page actually on screen. It trails the real anchor by the
+    /// one update `onChange` needs, so a skip's first frame still shows the
+    /// OLD track (never the new page at full strength before its fade).
+    @State private var shownAnchor: MediaID?
+    @State private var outgoingOpacity: Double = 0
+    @State private var incomingOpacity: Double = 1
+    private static let skipFade: Double = 0.15
+
     var body: some View {
-        let anchor = stage.feedAnchor(current: model.state.currentMediaID)
+        let liveAnchor = stage.feedAnchor(current: model.state.currentMediaID)
+        // Full screen pages by the live anchor (swipes); the normal layout by
+        // the shown one (button skips crossfade).
+        let anchor = fullScreen ? liveAnchor : (shownAnchor ?? liveAnchor)
         let drag = stage.feedDragY
         let page = stage.pageHeight
+        let shown = pages(anchor: anchor, drag: drag)
+        let paging = fullScreen && (drag != 0 || stage.feedCommitting || stage.anchorOverride != nil)
         ZStack(alignment: .top) {
-            ForEach(pages(anchor: anchor, drag: drag)) { p in
-                pageView(p.id)
-                    .offset(y: CGFloat(p.slot) * page + drag)
-                    // Pages slide in full-screen mode — they never fade in or
-                    // out (a neighbour appearing inside a swipe's animation
-                    // otherwise faded in as a ghost).
-                    .transition(fullScreen ? .identity : .opacity)
+            // Page backgrounds: full screens, sliding whole.
+            ZStack(alignment: .top) {
+                if let outgoing, outgoing != anchor {
+                    pagePlate(outgoing)
+                        .opacity(outgoingOpacity)
+                }
+                ForEach(shown) { p in
+                    pagePlate(p.id)
+                        .opacity(p.slot == 0 ? incomingOpacity : 1)
+                        .offset(y: CGFloat(p.slot) * page + drag)
+                        .transition(.identity)
+                }
             }
+            // Each plate is a full screen, so the row of them is lifted to the
+            // top of the player card (see `cardTopAligned`).
+            .cardTopAligned()
+            .allowsHitTesting(false)
+            // The backgrounds belong to the SCREEN, not to the artwork
+            // panel: they stay put while the panel slides away to show the
+            // comments. Riding with it, the full-screen background left with
+            // the cover and uncovered the player's lighter colour wash — a
+            // vertical seam of two different colours crossing the screen.
+            .modifier(ScreenPinned(drag: panelDrag, panel: panel))
+            // Page pictures (cover / first frame / video box).
+            ZStack(alignment: .top) {
+                if let outgoing, outgoing != anchor {
+                    pageView(outgoing)
+                        .opacity(outgoingOpacity)
+                        .allowsHitTesting(false)
+                }
+                ForEach(shown) { p in
+                    pageView(p.id)
+                        .opacity(p.slot == 0 ? incomingOpacity : 1)
+                        .offset(y: CGFloat(p.slot) * page + drag)
+                        // Never fades: two tracks' pictures are never on screen
+                        // in the same spot at once.
+                        .transition(.identity)
+                }
+            }
+            // While the feed moves, the pictures stop above the title and
+            // scrubber: an incoming cover rose THROUGH that area first — a
+            // bright cover (white lights, sky) flashed past the corner under
+            // the time. It now appears from behind the title line instead.
+            // (A landed cover sits well above this line — never cut.)
+            .mask(alignment: .top) { pictureMask(paging: paging) }
         }
         .frame(maxWidth: .infinity)
         .frame(height: boxHeight(anchor), alignment: .top)
+        // Full screen: a shade pinned to the SCREEN's bottom (not the pages),
+        // on the whole time. An incoming page shows its bright top first,
+        // right under the title + scrubber — a pale band; the shade keeps
+        // that area dark. It's constant across swipes: toggled per swipe it
+        // visibly darkened, then lightened, the bottom third every time.
+        // (It comes and goes only with full-screen mode itself.)
+        .overlay(alignment: .top) {
+            let shaded = fullScreen
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.55),
+                    .init(color: .black.opacity(0.55), location: 0.76),
+                    .init(color: .black.opacity(0.82), location: 0.86),
+                    .init(color: .black.opacity(0.85), location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(width: UIScreen.size.width, height: UIScreen.size.height)
+            .cardTopAligned()
+            .opacity(shaded ? 1 : 0)
+            // With the controls tucking away / coming back.
+            .animation(.easeInOut(duration: 0.3), value: shaded)
+            .allowsHitTesting(false)
+            // Part of the screen's background too (see the plates above).
+            .modifier(ScreenPinned(drag: panelDrag, panel: panel))
+        }
+        .onChange(of: liveAnchor, initial: true) { old, new in
+            let previous = shownAnchor ?? old
+            shownAnchor = new
+            // Only a button skip in the normal layout — full-screen swipes
+            // slide their pages instead.
+            guard !fullScreen, stage.feedDragY == 0, !stage.feedCommitting,
+                  let previous, let new, previous != new else { return }
+            // Leaving a VIDEO: its live video is already gone (torn down on
+            // the skip) and its page could only show the clip's first frame,
+            // not where it was — so cut straight to the new track. Fading the
+            // new one up from nothing read as a blank gap.
+            guard model.videoPoster(for: previous) == nil,
+                  model.meta(for: previous)?.audioURL.map(MediaPlayer.isVideoURL) != true else {
+                outgoing = nil
+                incomingOpacity = 1
+                return
+            }
+            outgoing = previous
+            outgoingOpacity = 1
+            incomingOpacity = 0
+            withAnimation(.easeOut(duration: Self.skipFade)) {
+                outgoingOpacity = 0
+                incomingOpacity = 1
+            } completion: {
+                outgoing = nil
+            }
+        }
     }
 
     /// The centre page, plus its neighbours while the feed is moving.
@@ -530,50 +659,320 @@ private struct FeedCoverPager: View {
     }
 
     /// The playing track's page crossfades cover → video once the clip is
-    /// actually playing (one animation for both, so the cover never sits
-    /// over a half-loaded video).
+    /// actually playing. The cover stays MOUNTED (already loaded) underneath
+    /// the whole time — only its opacity changes — so leaving a video reveals
+    /// it at once.
+    ///
+    /// Full-screen mode pages like a Reels feed: every page that slides is a
+    /// FULL screen (`plate`), never a small cover square crossing an empty
+    /// backdrop. A video track's plate is its first frame, laid out exactly
+    /// like the playing video, held until the real video is drawing.
     private func pageView(_ id: MediaID) -> some View {
         let content = content(for: id)
+        let showsCover = content.kind == 0
+        let poster = model.videoPoster(for: id)
+        let plateOn = plateWanted(id, content, poster: poster)
+        // A video track never shows its album cover where the video goes:
+        // its first frame stands in (portrait: the full-screen plate;
+        // landscape: in the video box) until the real video draws.
+        // Kept under the arriving video too, so it fades in over the same
+        // picture (not over an empty box).
+        let posterInBox = (showsCover || content == .video) && poster.map { !$0.isPortrait } == true
+        // A video track NEVER shows its album cover (not even while its
+        // first frame loads) — only its first frame, then the video.
+        let videoTrack = model.showsVideo(for: id)
+        let coverVisible = showsCover && !videoTrack && !posterInBox && !(plateOn && poster?.isPortrait == true)
         return ZStack(alignment: .top) {
-            pageContent(id, content)
-                .id(content.kind)
-                .transition(.opacity)
+            // Cover ⇄ video is a hard swap, never a crossfade.
+            cover(id, loading: content == .cover(loading: true))
+                .opacity(coverVisible ? 1 : 0)
+
+            // Nothing to show yet (first frame still loading): just the
+            // spinner, in the cover's spot.
+            if videoTrack, poster == nil, content == .cover(loading: true) {
+                ProgressView().tint(.white)
+                    .frame(width: side, height: side)
+                    .frame(maxWidth: .infinity)
+                    .offset(y: albumOffset)
+            }
+
+            if posterInBox, let poster {
+                Image(uiImage: poster.image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: fullScreen ? fullWidth : side)
+                    .offset(y: videoOffset)
+            }
+
+            if content == .video {
+                video
+                    // Appears in one cut, over its first frame or the cover:
+                    // by the time it draws, the clip has moved on from that
+                    // first frame, so blending the two showed a doubled,
+                    // ghosted picture. (Never animates its layout either.)
+                    .transition(.identity)
+                    .zIndex(1)
+            }
         }
-        .animation(.easeInOut(duration: 0.35), value: content)
     }
 
-    @ViewBuilder
-    private func pageContent(_ id: MediaID, _ content: Content) -> some View {
-        switch content {
-        case let .cover(loading):
-            let meta = model.meta(for: id)
-            artwork(.placeholder(meta?.artwork, name: meta?.title), corner: cornerRadius)
-                .frame(width: side, height: side)
-                .overlay { if loading { ProgressView().tint(.white) } }
-                .frame(maxWidth: .infinity)
-                .offset(y: albumOffset)
-        case .video:
-            artwork(model.display.artwork, corner: fullScreen ? 0 : cornerRadius)
-                .frame(maxWidth: .infinity)
-                .frame(height: fullScreen ? fullWidth : side)
-                .offset(y: videoOffset)
-        case .fullBleed:
+    /// The screen area the page pictures may draw in: everything, or — while
+    /// the feed moves — only above the title area, with a soft edge.
+    private func pictureMask(paging: Bool) -> some View {
+        let screen = UIScreen.size
+        let solid = screen.height * 0.66
+        let feather: CGFloat = 36
+        return VStack(spacing: 0) {
+            Color.black.frame(height: paging ? solid : screen.height * 2)
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: feather)
             Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: side)
+        }
+        .frame(width: screen.width * 2, height: screen.height * 3, alignment: .top)
+        .cardTopAligned()
+    }
+
+    /// A page's full-screen background (see `plate`), shown per `plateWanted`.
+    private func pagePlate(_ id: MediaID) -> some View {
+        let content = content(for: id)
+        let poster = model.videoPoster(for: id)
+        let plateOn = plateWanted(id, content, poster: poster)
+        return Color.clear
+            .frame(height: 1)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .top) {
+            plate(id, poster: poster)
+                .opacity(plateOn ? 1 : 0)
+                // On: instant for a video's first frame; a quick fade for the
+                // blurred-cover plate as a drag starts. Off: a beat after the
+                // live video is drawing underneath, then a short fade between
+                // two copies of the same picture.
+                .animation(
+                    plateOn
+                        ? (poster?.isPortrait == true ? nil : .easeOut(duration: 0.18))
+                        // Off: a video's first frame cuts straight to the live
+                        // video (already drawing underneath) — a crossfade
+                        // ghosted the two; a cover plate fades out.
+                        : (poster?.isPortrait == true ? nil : .easeOut(duration: 0.2)),
+                    value: plateOn
+                )
+                .allowsHitTesting(false)
         }
     }
 
-    private func artwork(_ art: Artwork, corner: CGFloat) -> some View {
+    /// Whether `id`'s page shows its full-screen plate.
+    private func plateWanted(_ id: MediaID, _ content: Content, poster: PlayerController.VideoPoster?) -> Bool {
+        // A portrait video (or the visualizer) is its own full-screen layer.
+        if content == .fullBleed { return false }
+        // A portrait video's first frame, in either layout, until it plays.
+        if poster?.isPortrait == true { return true }
+        // Full screen: EVERY page is its own full-screen background, the
+        // playing one included, for as long as full screen lasts. Nothing is
+        // swapped when a swipe lands (lifting a page onto the player's mesh
+        // was a visible change, every swipe), and every page has the same
+        // dark top edge (see `plate`), so the edge sliding up through the
+        // title / scrubber area is dark — it was the page's bright top, the
+        // flash at the bottom on every swipe.
+        return fullScreen
+    }
+
+    /// A page's full-screen background. Portrait video: its first frame, in
+    /// the playing video's exact layout (full width, top-aligned, soft bottom
+    /// edge, same scrims) so the hand-off to the live video is invisible.
+    /// Anything else: the cover, blurred and dimmed, behind the square.
+    private func plate(_ id: MediaID, poster: PlayerController.VideoPoster?) -> some View {
+        let screen = UIScreen.size
+        return ZStack(alignment: .top) {
+            if let poster, poster.isPortrait {
+                let h = min(screen.width * poster.image.size.height / poster.image.size.width, screen.height)
+                Color.black
+                Image(uiImage: poster.image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: screen.width, height: h)
+                    .clipped()
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black, location: max(0, 1 - 36 / h)),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                LinearGradient(
+                    stops: [.init(color: .black.opacity(0.5), location: 0), .init(color: .clear, location: 0.18)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                // Bottom shade: the same one the playing video gets in this layout.
+                if fullScreen {
+                    LinearGradient(
+                        stops: [.init(color: .clear, location: 0.72), .init(color: .black.opacity(0.45), location: 1)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black.opacity(0.6), location: 0.3),
+                            .init(color: .black.opacity(0.88), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: screen.height * 0.4)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            } else if model.showsVideo(for: id) {
+                // A video track whose first frame hasn't loaded: plain black,
+                // never its album cover.
+                Color.black
+            } else if let palette = model.palette(for: id) {
+                // The track's own player background.
+                NowPlayingWash(colors: palette.colors, meshColors: palette.mesh)
+                    .onAppear { PerfProbe.shared.mark("feedPage.wash", model.meta(for: id)?.title ?? "?") } // PERF-PROBE (temporary)
+                pageTopEdge
+            } else {
+                // Colours not extracted yet (a very fast swipe): the cover,
+                // blurred.
+                let meta = model.meta(for: id)
+                Color.black
+                ArtworkView(.placeholder(meta?.artwork, name: meta?.title), cornerRadius: 0, fadeIn: false, side: 160)
+                    .frame(width: screen.height, height: screen.height)
+                    .frame(width: screen.width, height: screen.height)
+                    .clipped()
+                    .blur(radius: 40, opaque: true)
+                    // Again AFTER the blur: it spreads the picture past its
+                    // frame, and that soft rim showed as a bright band
+                    // above the page's dark top edge on every swipe that
+                    // outran the colours.
+                    .clipped()
+                    .overlay(Color.black.opacity(0.35))
+                    .onAppear { PerfProbe.shared.mark("feedPage.BLURRED-COVER fallback", meta?.title ?? "?") } // PERF-PROBE (temporary)
+                pageTopEdge
+            }
+        }
+        .frame(width: screen.width, height: screen.height, alignment: .top)
+    }
+
+    /// A page's dark top edge (full screen). It rides with the page, so as a
+    /// page slides up into view its leading edge — the part that crosses the
+    /// title and scrubber first — is dark instead of the cover's bright
+    /// colours. Same depth as a portrait video's top scrim.
+    private var pageTopEdge: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black.opacity(0.6), location: 0),
+                .init(color: .black.opacity(0.25), location: 0.12),
+                .init(color: .clear, location: 0.3),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    private func cover(_ id: MediaID, loading: Bool) -> some View {
+        let meta = model.meta(for: id)
+        return artworkView(.placeholder(meta?.artwork, name: meta?.title), corner: cornerRadius)
+            // The cover's drop shadow, cast by a plain rounded plate BEHIND
+            // it rather than by the picture itself. A shadow on the picture
+            // has no outline to go by, so the render server redrew the whole
+            // cover offscreen and blurred it on every frame the player
+            // animated (the full-screen toggle moves the cover). A flat
+            // plate's shadow is computed from its shape — no offscreen pass.
+            // Same look: the opaque cover hides the plate.
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(.palette.playerCard.artworkBackground))
+                    .shadow(color: Color(.sRGBLinear, white: 0, opacity: 0.33), radius: 8, y: 10)
+            }
+            .frame(width: side, height: side)
+            .overlay { if loading { ProgressView().tint(.white) } }
+            .frame(maxWidth: .infinity)
+            .offset(y: albumOffset)
+    }
+
+    private var video: some View {
+        // The video keeps a shadow of its own outline (it's drawn at its
+        // native aspect, not as a square).
+        artworkView(model.display.artwork, corner: fullScreen ? 0 : cornerRadius)
+            .shadow(color: Color(.sRGBLinear, white: 0, opacity: 0.33), radius: 8, y: 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: fullScreen ? fullWidth : side)
+            .offset(y: videoOffset)
+    }
+
+    private func artworkView(_ art: Artwork, corner: CGFloat) -> some View {
         ArtworkView(
             art,
             cornerRadius: corner,
             background: Color(.palette.playerCard.artworkBackground),
             videoAspectFit: true,
             loadingPlaceholder: true,
+            fadeIn: false,
             side: side
         )
-        .shadow(color: Color(.sRGBLinear, white: 0, opacity: 0.33), radius: 8, y: 10)
+    }
+}
+
+enum PlayerCardSpace {
+    static let name = "playerCard"
+}
+
+private extension View {
+    /// Lifts a view from wherever it sits in the player card to the card's
+    /// TOP edge — how the full-screen page backgrounds, the bottom shade and
+    /// the picture cut-off (all screen-sized, all living in the cover slot)
+    /// cover the whole screen.
+    ///
+    /// The position is read during layout, every frame. It used to be
+    /// measured into a `@State` and applied as an offset: that value arrived
+    /// a frame late and, set inside a running animation, was itself animated
+    /// — so on a swipe the pages trailed up to ~28pt low for a moment, and
+    /// the strip above the incoming page showed whatever was behind it (the
+    /// bright band at the top of a page).
+    func cardTopAligned() -> some View {
+        visualEffect { content, proxy in
+            content.offset(y: -proxy.frame(in: .named(PlayerCardSpace.name)).minY)
+        }
+    }
+}
+
+/// Black that fades in with the comments panel (0 on the artwork → its full
+/// strength on the comments), following the live swipe.
+private struct CommentsScrim: View {
+    let drag: PlayerDragState
+    let panel: Int
+
+    var body: some View {
+        Color.black.opacity(0.5 * commentsProgress(panel: panel, drag: drag))
+    }
+}
+
+/// Keeps its content still on screen while the artwork ⇄ comments pager it
+/// sits in slides sideways: the exact opposite of `PagerOffsetEffect`'s
+/// offset. Reads the live drag here so only this host re-renders.
+private struct ScreenPinned: ViewModifier {
+    let drag: PlayerDragState
+    let panel: Int
+
+    func body(content: Content) -> some View {
+        ScreenPinnedHost(drag: drag, panel: panel, content: content)
+    }
+}
+
+private struct ScreenPinnedHost<Content: View>: View {
+    let drag: PlayerDragState
+    let panel: Int
+    let content: Content
+
+    var body: some View {
+        content.offset(x: CGFloat(panel) * UIScreen.size.width - drag.pageDragX)
     }
 }
 
@@ -593,7 +992,9 @@ private struct FeedPagingFadeHost<Content: View>: View {
     let content: Content
 
     var body: some View {
-        let paging = stage.feedDragY != 0 || stage.feedCommitting || stage.anchorOverride != nil
+        // A blocked drag (nothing to page to) only rubber-bands — not paging.
+        let dragging = stage.feedDragY != 0 && !stage.feedDragBlocked
+        let paging = dragging || stage.feedCommitting || stage.anchorOverride != nil
         content
             .opacity(paging ? 0 : 1)
             .animation(.easeOut(duration: 0.18), value: paging)
@@ -634,3 +1035,4 @@ extension RegularNowPlaying {
     .ignoresSafeArea()
     .environment(playerController)
 }
+

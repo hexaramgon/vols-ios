@@ -187,7 +187,7 @@ public final class StorageService: Sendable {
 
         do {
             let signedData = try await client.storage
-                .from(bucket.rawValue)
+                .from(bucket.rawValue)  
                 .createSignedURLs(paths: misses.map(\.path), expiresIn: Self.signedUrlExpiry)
 
             for (i, miss) in misses.enumerated() where i < signedData.count {

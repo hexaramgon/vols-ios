@@ -44,6 +44,7 @@ struct MessageCategoryScreen: View {
             .padding(.bottom, bottomInset)
             .animation(.easeInOut(duration: 0.25), value: items)
         }
+        .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         .refreshable { await inboxStore.refreshConversations() }
         .appNavBar(title: title) { dismiss() }

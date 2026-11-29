@@ -2,8 +2,9 @@
 //  CollapsingNavHeader.swift
 //  Volspire
 //
-//  Shared always-on nav header: a leading back button + centred title over a
-//  solid bar, with the scroll content inset to clear it. Used across Settings,
+//  Shared always-on nav header: a leading glass back button + centred title
+//  in a `safeAreaBar`, so content scrolls under it with the iOS 26 scroll-edge
+//  effect (hero pages overlay it instead). Used across Settings,
 //  Notification Settings, Analytics, Notifications, folder/listing details.
 //
 //  The bar is FULLY custom — the system navigation bar is hidden outright
@@ -36,6 +37,10 @@ private struct AppNavBar<Trailing: View>: ViewModifier {
     /// base layer and no content inset — the bar is see-through until it
     /// fades in on scroll.
     let overlaysContent: Bool
+    /// The hero under an `overlaysContent` bar is always dark (cover art), so
+    /// the controls stay dark-schemed until the bar fades in. False for a
+    /// hero that themes with the app (the profile).
+    let darkHero: Bool
     /// nil on a tab root (nothing to go back to): no back button.
     let onBack: (() -> Void)?
     /// Optional trailing bar item (e.g. an options "…" button) — what used to be
@@ -58,90 +63,104 @@ private struct AppNavBar<Trailing: View>: ViewModifier {
 
     private var titleOpacity: Double { fadeTitle ? barOpacity : 1 }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if overlaysContent {
+            heroBody(content)
+        } else {
+            barBody(content)
+        }
+    }
+
+    /// The standard page: the controls ride in a real `safeAreaBar`, so the
+    /// content is laid out below them and scrolls under them with the
+    /// system iOS 26 scroll-edge effect — no hand-made inset or backdrop.
+    /// (The system nav bar stays hidden; see the file header.)
+    private func barBody(_ content: Content) -> some View {
+        content
+            .contentMargins(.top, 8, for: .scrollContent)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+                if collapsing || fadeTitle { scrollY = y }
+            }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .safeAreaBar(edge: .top, spacing: 0) { controls }
+            .background(Color.vBase.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .enableSwipeBack()
+    }
+
+    /// A full-bleed hero page: the content runs up under a see-through bar
+    /// whose edge blur fades in once the hero scrolls away.
+    private func heroBody(_ content: Content) -> some View {
         content
             .ignoresSafeArea(edges: .top)
             .background(Color.vBase.ignoresSafeArea())
-            // Inset the scroll content so the first row clears the fixed bar
-            // (unless the page is meant to run up under it).
-            .contentMargins(.top, overlaysContent ? 0 : barHeight + 8, for: .scrollContent)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
                 if collapsing { scrollY = y }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .overlay(alignment: .top) { bar }
+            .overlay(alignment: .top) { heroBar }
             .enableSwipeBack()
     }
 
-    private var bar: some View {
+    private var heroBar: some View {
         ZStack(alignment: .bottom) {
-            // Base layer matches the page background so the bar is the
-            // same colour as the content behind it at the top.
-            Color.vBase.opacity(overlaysContent ? 0 : 1)
-            if overlaysContent {
-                // Over a hero: the folder page's translucent canvas (blur +
-                // page tint), kept mounted and faded — materials never unmount.
-                Group {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Color.vBase.opacity(0.7)
-                }
+            // Soft scroll-edge blur, kept mounted and faded (materials never
+            // unmount) — the system effect can't reach under an overlay.
+            ScrollEdgeBackdrop()
                 .opacity(barOpacity)
-            } else {
-                // The solid bar fades in over it as the user scrolls.
-                Color.vBar.opacity(barOpacity)
-            }
-            Rectangle().fill(Color.vDivider).frame(height: 0.5).opacity(barOpacity)
+            // Over the always-dark hero the controls stay dark-schemed until
+            // the bar has faded in.
+            controls
+                .environment(\.colorScheme, darkHero && barOpacity < 0.5 ? .dark : colorScheme)
+        }
+        .frame(height: barHeight)
+        .ignoresSafeArea(edges: .top)
+    }
 
-            // The 44pt control row where the system bar used to draw its items:
-            // leading back chevron, absolutely-centred title, trailing slot.
-            // Over an always-dark hero (`overlaysContent`), the controls stay
-            // white until the bar has faded in, then follow the theme.
-            ZStack {
-                HStack(spacing: 0) {
+    /// The 44pt control row where the system bar used to draw its items:
+    /// leading glass back button, absolutely-centred title, trailing glass
+    /// buttons.
+    private var controls: some View {
+        ZStack {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     if let onBack {
-                        Button(action: onBack) {
-                            LucideIcon(.chevronLeft, size: ViewConst.backIconSize)
-                                .foregroundStyle(Color.vText)
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.leading, 4)
+                        GlassBackButton(action: onBack)
                     }
 
                     Spacer(minLength: 0)
 
                     trailing
-                        .padding(.trailing, 16)
+                        .environment(\.inGlassBar, true)
                 }
-
-                VStack(spacing: 1) {
-                    Text(title)
-                        .font(subtitle == nil ? .appHeadline : .appCalloutSemibold)
-                        .foregroundStyle(Color.vText)
-                        .lineLimit(1)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.appCaption2Medium)
-                            .foregroundStyle(Color.vText3)
-                            .lineLimit(1)
-                    }
-                }
-                .opacity(titleOpacity)
-                // Keep clear of the side controls, like the system bar did.
-                .padding(.horizontal, 64)
+                .padding(.horizontal, 16)
             }
-            .frame(height: 44)
-            .environment(\.colorScheme, overlaysContent && barOpacity < 0.5 ? .dark : colorScheme)
+
+            VStack(spacing: 1) {
+                Text(title)
+                    .font(subtitle == nil ? .appHeadline : .appCalloutSemibold)
+                    .foregroundStyle(Color.vText)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.appCaption2Medium)
+                        .foregroundStyle(Color.vText3)
+                        .lineLimit(1)
+                }
+            }
+            .opacity(titleOpacity)
+            // Keep clear of the side controls, like the system bar did.
+            .padding(.horizontal, 64)
         }
-        .frame(height: barHeight)
-        .ignoresSafeArea(edges: .top)
+        .frame(height: 44)
     }
 }
 
 extension View {
-    /// Applies the app's standard always-on nav bar (leading back button +
-    /// centred title over a solid bar). The scroll content is inset to clear it.
+    /// Applies the app's standard always-on nav bar (leading glass back button +
+    /// centred title) as a `safeAreaBar`: content sits below it and scrolls
+    /// under it with the system scroll-edge effect.
     ///
     /// Pass `collapsing: true` to have the bar background start transparent
     /// (matching the page) and fade to solid on scroll. Pass `subtitle` for a
@@ -153,11 +172,13 @@ extension View {
         collapsing: Bool = false,
         fadeTitle: Bool = false,
         overlaysContent: Bool = false,
+        darkHero: Bool = true,
         onBack: (() -> Void)?
     ) -> some View {
         modifier(AppNavBar(
             title: title, subtitle: subtitle, collapsing: collapsing,
-            fadeTitle: fadeTitle, overlaysContent: overlaysContent, onBack: onBack, trailing: EmptyView()
+            fadeTitle: fadeTitle, overlaysContent: overlaysContent, darkHero: darkHero,
+            onBack: onBack, trailing: EmptyView()
         ))
     }
 
@@ -169,12 +190,14 @@ extension View {
         collapsing: Bool = false,
         fadeTitle: Bool = false,
         overlaysContent: Bool = false,
+        darkHero: Bool = true,
         onBack: (() -> Void)?,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         modifier(AppNavBar(
             title: title, subtitle: subtitle, collapsing: collapsing,
-            fadeTitle: fadeTitle, overlaysContent: overlaysContent, onBack: onBack, trailing: trailing()
+            fadeTitle: fadeTitle, overlaysContent: overlaysContent, darkHero: darkHero,
+            onBack: onBack, trailing: trailing()
         ))
     }
 }

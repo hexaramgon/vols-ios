@@ -70,39 +70,19 @@ struct AnalyticsScreen: View {
 
 private extension AnalyticsScreen {
     /// The dashboard's way in to who follows you and who you collaborate with
-    /// (where a collaborator can be removed) — a full-width strip under the
-    /// bar, the conversation's listing strip anatomy (accent tile, title,
-    /// one line, chevron, hairline below), so it reads like a tab.
+    /// (where a collaborator can be removed) — the shared dashboard card, like
+    /// Artist Dashboard / Pack / Listing Analytics.
     var networkRow: some View {
-        Button { router.navigateToNetwork() } label: {
-            HStack(spacing: 12) {
-                // The app's accent tile (like the DM listing banner).
-                LucideIcon(.users, .lg)
-                    .foregroundStyle(Color.vOnColor)
-                    .frame(width: 40, height: 40)
-                    .background(Color.vAccent, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Followers & collaborators")
-                        .font(.appSubheadlineSemibold)
-                        .foregroundStyle(Color.vText)
-                        .lineLimit(1)
-                    Text("See who follows you, manage collaborators")
-                        .font(.appSubheadline)
-                        .foregroundStyle(Color.vText3)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                LucideIcon(.chevronRight, .md).foregroundStyle(Color.vText3)
-            }
-            .padding(.horizontal, ViewConst.screenPaddings)
-            .padding(.vertical, 13)
-            .contentShape(.rect)
+        DashboardLinkCard(
+            title: "Followers & collaborators",
+            subtitle: "See who follows you, manage collaborators",
+            accentTile: true,
+            icon: .users
+        ) {
+            router.navigateToNetwork()
         }
-        .buttonStyle(ListingStripButtonStyle())
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.vDivider).frame(height: 1) }
-        // Flush under the bar: cancel the nav bar's 8pt content gap.
-        .padding(.top, -8)
-        .padding(.bottom, 8)
+        .padding(.horizontal, ViewConst.screenPaddings)
+        .padding(.bottom, 4)
     }
 }
 

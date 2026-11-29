@@ -121,9 +121,10 @@ struct SettingsRow<Trailing: View>: View {
     var tone: SettingsTone = .neutral
     let title: String
     var caption: String? = nil
-    /// Larger type where the row stands alone (e.g. the speed sheet).
-    var titleFont: Font = .appFont.trackTitle
-    var captionFont: Font = .appFont.trackSubtitle
+    /// Settings rows are 15 medium / 14 everywhere; override where a row
+    /// stands alone with larger type (e.g. the speed sheet).
+    var titleFont: Font = .appCallout
+    var captionFont: Font = .appSubheadline
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
@@ -186,7 +187,7 @@ struct SettingsExternalGlyph: View {
 
 /// One entry in the Settings root list, laid out like the app's other flat
 /// lists (Library, Workspace): a round icon tile (the sheet headers' tile),
-/// the shared row pair (`AppFont.trackTitle` / `trackSubtitle`, 15m / 14),
+/// the settings row pair (15 medium / 14),
 /// and a chevron — straight on the page, no card. `destructive` turns the
 /// tile + title red and drops the chevron (Sign out).
 struct SettingsNavRow: View {
@@ -203,12 +204,12 @@ struct SettingsNavRow: View {
                 .background(destructive ? Color.vDangerSoft : Color.vControl, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.appFont.trackTitle)
+                    .font(.appCallout) // 15 medium, like SettingsRow
                     .foregroundStyle(destructive ? Color.vError : Color.vTextRow)
                     .lineLimit(1)
                 if let caption {
                     Text(caption)
-                        .font(.appFont.trackSubtitle)
+                        .font(.appSubheadline) // 14
                         .foregroundStyle(Color.vText3)
                         .lineLimit(1)
                 }

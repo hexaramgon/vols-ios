@@ -59,11 +59,32 @@ private struct PlayerOverlayShadowModifier: ViewModifier {
     /// weight its own view identity, so flipping weight (the immersive
     /// minimize) REPLACED the title, scrubber and transport with crossfading
     /// copies instead of letting them glide to their new spot.
+    @ViewBuilder
     func body(content: Content) -> some View {
-        let (tight, wide) = layers(enabled ? weight : .off)
-        content
-            .shadow(color: .black.opacity(tight.opacity), radius: tight.radius, y: tight.y)
-            .shadow(color: .black.opacity(wide.opacity), radius: wide.radius)
+        if enabled {
+            let (tight, wide) = layers(weight)
+            // The weight switches at once, not animated: tweening two blurred
+            // shadow passes on every title / glyph, frame by frame over playing
+            // video, dropped frames in the full-screen toggle. (Scoped, so the
+            // content itself still glides to its new spot.)
+            content
+                .animation(nil) {
+                    $0.shadow(color: .black.opacity(tight.opacity), radius: tight.radius, y: tight.y)
+                        .shadow(color: .black.opacity(wide.opacity), radius: wide.radius)
+                }
+                .transition(.identity)
+        } else {
+            // Off (every audio track): NO shadow modifier at all. A shadow
+            // with zero opacity is still a shadow to the render server — it
+            // drew every title, label and glyph into an offscreen buffer and
+            // blurred it, twice each, on every frame, for nothing: a dozen
+            // wasted passes per frame, and the full-screen toggle stuttered.
+            // This branch only swaps with the one above when a track change
+            // goes audio ⇄ video — never during the toggle — so the elements
+            // still glide; the swap itself is a clean cut.
+            content
+                .transition(.identity)
+        }
     }
 
     private typealias Layer = (opacity: Double, radius: CGFloat, y: CGFloat)

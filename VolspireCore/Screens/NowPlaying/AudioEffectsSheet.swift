@@ -155,9 +155,6 @@ private extension AudioEffectsSheet {
         Toggle("", isOn: isOn)
             .labelsHidden()
             .toggleStyle(.ink)
-            // A size up from the stock 44×24 switch, to match this sheet's
-            // larger type (scaled, so layout reserves the bigger footprint).
-            .scaleEffect(1.25)
             .frame(width: 55, height: 30)
     }
 

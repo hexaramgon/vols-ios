@@ -24,9 +24,10 @@ struct ProfileMarketTab: View {
             } else if viewModel.listings.isEmpty {
                 ProfileEmptyState(icon: ProfileTab.market.icon, title: "No listings yet")
             } else {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(viewModel.listings.enumerated()), id: \.element.id) { i, listing in
-                        ListingPostCard(listing: listing, horizontalInset: 14)
+                        ListingPostCard(listing: listing, horizontalInset: 8,
+                                        showsDivider: i < viewModel.listings.count - 1)
                             .staggeredAppear(i, in: "profile.listings-\(ObjectIdentifier(viewModel).hashValue)")
                     }
                 }

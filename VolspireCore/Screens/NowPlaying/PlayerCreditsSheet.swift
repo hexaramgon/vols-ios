@@ -8,7 +8,7 @@ import SwiftUI
 
 extension NowPlayingInfoStrip {
     /// A credited person the panel can link to.
-    struct CreditPerson: Identifiable {
+    struct CreditPerson: Identifiable, Equatable {
         let id: String
         let username: String
         let userId: String?
@@ -25,6 +25,13 @@ extension NowPlayingInfoStrip {
 struct PlayerCreditsFacepile: View {
     @Environment(PlayerController.self) private var controller
     @State private var showCredits = false
+    /// The last people shown. While the next track's detail is in flight the
+    /// facepile keeps showing them at full opacity, so a skip never dips it:
+    /// it swaps only when the new people actually differ (usually not — same
+    /// artist), and hides only once a track is CONFIRMED to have nobody. The
+    /// slot also never collapses and re-inserts (that made the avatars snap
+    /// a few points up or down and slide back on a skip).
+    @State private var shownPeople: [NowPlayingInfoStrip.CreditPerson] = []
 
     /// True once the fetched detail actually belongs to the playing track.
     private var detailLoaded: Bool {
@@ -34,25 +41,47 @@ struct PlayerCreditsFacepile: View {
     }
 
     var body: some View {
-        ZStack {
-            if !creditPeople.isEmpty {
-                facepile.transition(.opacity)
+        let people = creditPeople
+        let loaded = detailLoaded
+        // In flight: hold whatever was showing. Loaded: the track's own.
+        let shown = loaded ? people : shownPeople
+        let visible = !shown.isEmpty
+        facepile(shown)
+            // Fixed height: the slot is the same size with or without
+            // avatars, so the row it's centred in never re-centres it.
+            .frame(height: Self.slotHeight)
+            // Only the fade is animated here, and it only runs when the
+            // facepile truly appears or goes (not on a skip). Position still
+            // rides the player's own animations (minimize / restore).
+            .animation(.easeInOut(duration: 0.3)) { $0.opacity(visible ? 1 : 0) }
+            // Taps only once the sheet would list THIS track's people.
+            .allowsHitTesting(loaded && !people.isEmpty)
+            .onChange(of: people, initial: true) { _, new in
+                // Only a confirmed answer replaces what's shown (empty
+                // included: a track with nobody credited hides it).
+                if detailLoaded { shownPeople = new }
             }
-        }
-        .animation(.easeInOut(duration: 0.3), value: detailLoaded)
-        .sheet(isPresented: $showCredits) {
-            PlayerCreditsSheet(people: creditPeople) { userId in
-                // Collapse the player and push the person's profile.
-                controller.pendingProfileNavigation = userId
+            // Also on load itself: "nobody" → "nobody" doesn't change
+            // `people`, but must still clear the previous track's avatars.
+            .onChange(of: loaded) { _, isLoaded in
+                if isLoaded { shownPeople = creditPeople }
             }
-        }
+            .sheet(isPresented: $showCredits) {
+                PlayerCreditsSheet(people: creditPeople) { userId in
+                    // Collapse the player and push the person's profile.
+                    controller.pendingProfileNavigation = userId
+                }
+            }
     }
 
-    private var facepile: some View {
-        let extra = creditPeople.count - 3
+    /// 26pt avatars + 4pt padding above and below.
+    private static let slotHeight: CGFloat = 34
+
+    private func facepile(_ people: [NowPlayingInfoStrip.CreditPerson]) -> some View {
+        let extra = people.count - 3
         return Button { showCredits = true } label: {
             HStack(spacing: -8) {
-                ForEach(creditPeople.prefix(3)) { person in
+                ForEach(people.prefix(3)) { person in
                     AvatarView(urlString: person.avatarUrl, name: person.username, size: 26)
                 }
                 if extra > 0 {

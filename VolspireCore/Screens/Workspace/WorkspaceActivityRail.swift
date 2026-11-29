@@ -20,29 +20,30 @@ struct WorkspaceActivityRail: View {
     /// outside can close it.
     @Binding var expanded: String?
 
+    /// The avatar row's slot — the same height loading, empty or full, so
+    /// nothing below moves when activity lands.
+    static let railHeight: CGFloat = 84
+
     var body: some View {
-        if !workspace.activityLoaded {
-            // In flight (or failed): bones only — no title, no "Nothing yet".
-            // Profile's secondary tabs do the same.
-            Self.Skeleton()
-        } else {
-            content
-        }
+        content
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Activity")
-                .font(.appFont.sectionTitle)
-                .foregroundStyle(Color.vText)
-                .padding(.horizontal, ViewConst.screenPaddings)
+            // Always the real title — the section is there from the start.
+            Self.title
 
-            if workspace.activityGroups.isEmpty {
+            if !workspace.activityLoaded {
+                // In flight (or failed): avatar bones in the rail's slot.
+                Self.avatarBones
+            } else if workspace.activityGroups.isEmpty {
                 Text("Nothing yet. Uploads, comments and new members across your folders show up here.")
                     .font(.appSubheadline)
                     .foregroundStyle(Color.vText3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, ViewConst.screenPaddings)
+                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity, minHeight: Self.railHeight, alignment: .topLeading)
             } else {
                 let groups = workspace.activityGroups
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -55,6 +56,7 @@ struct WorkspaceActivityRail: View {
                     .padding(.vertical, 4)
                 }
                 .scrollClipDisabled()
+                .frame(height: Self.railHeight)
 
                 // Two layers so opening/closing and switching people animate
                 // differently. The outer slot fades in/out as a whole. Inside,
@@ -87,43 +89,49 @@ struct WorkspaceActivityRail: View {
     /// screen's tap-outside close, so the whole page moves on one curve.
     static let expandAnimation: Animation = .smooth(duration: 0.32)
 
-    /// The rail's loading shape — a title bone over avatar bones, in the
-    /// loaded rail's geometry so the real one lands on it. Also the top of the
-    /// Workspace page's skeleton while the folders load.
-    struct Skeleton: View {
-        var body: some View {
-            VStack(alignment: .leading, spacing: 12) {
-                Capsule().fill(Color.vSkeleton).frame(width: 72, height: 14)
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, ViewConst.screenPaddings)
-                // Five bones (~458pt) are wider than a phone. As a plain row
-                // they reported that width and stretched the WHOLE Workspace
-                // page off both edges until the real (scrolling) rail landed
-                // — so they ride in an overlay of a screen-wide, fixed-height
-                // slot and simply run off the trailing edge (see the
-                // fill-images overlay pattern).
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 76)
-                    .overlay(alignment: .leading) {
-                        HStack(spacing: 14) {
-                            ForEach(0 ..< 5, id: \.self) { _ in
-                                VStack(spacing: 8) {
-                                    Circle().fill(Color.vSkeleton).frame(width: 60, height: 60)
-                                    Capsule().fill(Color.vSkeleton).frame(width: 48, height: 8)
-                                }
-                                .frame(width: 74)
-                            }
+    static var title: some View {
+        Text("Activity")
+            .font(.appFont.sectionTitle)
+            .foregroundStyle(Color.vText)
+            .padding(.horizontal, ViewConst.screenPaddings)
+    }
+
+    /// Avatar bones in the rail's slot. Five bones (~458pt) are wider than a
+    /// phone: as a plain row they reported that width and stretched the
+    /// WHOLE Workspace page off both edges — so they ride in an overlay of a
+    /// screen-wide, fixed-height slot and run off the trailing edge.
+    static var avatarBones: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: railHeight)
+            .overlay(alignment: .leading) {
+                HStack(spacing: 14) {
+                    ForEach(0 ..< 5, id: \.self) { _ in
+                        VStack(spacing: 8) {
+                            Circle().fill(Color.vSkeleton).frame(width: 60, height: 60)
+                            Capsule().fill(Color.vSkeleton).frame(width: 48, height: 8)
                         }
-                        .fixedSize()
-                        .padding(.horizontal, ViewConst.screenPaddings)
+                        .frame(width: 74)
                     }
-                    .padding(.vertical, 4)
+                }
+                .fixedSize()
+                .padding(.horizontal, ViewConst.screenPaddings)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
             .shimmering()
             .accessibilityHidden(true)
+    }
+
+    /// The rail's loading shape — the real title over avatar bones, in the
+    /// loaded rail's geometry. The top of the Workspace page's skeleton
+    /// while the folders load.
+    struct Skeleton: View {
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                WorkspaceActivityRail.title
+                WorkspaceActivityRail.avatarBones
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

@@ -55,11 +55,23 @@ struct OverlaidRootView: View {
         // the bar's height varies with Dynamic Type).
         let tabBarHeight = playerController.tabBarHeight
         let bottomPadding: CGFloat = 8
-        let horizontalPadding: CGFloat = 8
+        // Same side inset as the floating glass tab bar, so the two line up.
+        let horizontalPadding: CGFloat = 16
         let height = ViewConst.compactNowPlayingHeight
         let screenWidth = UIScreen.size.width
         let screenHeight = UIScreen.size.height
         let safeAreaBottom = ViewConst.safeAreaInsets.bottom
+
+        // The bar minimized to a circle (scrolling down): the player drops
+        // into the bar's row beside the circle, as tall as it (iOS 26, like
+        // Music). Its contents follow the frame's height (`miniPlayerHeight`).
+        if FeatureFlags.minimizingTabBar, conversationState.tabBarMinimized {
+            let circle = max(tabBarHeight - 2, 44) // less the bar's bottom padding
+            let x = horizontalPadding + circle + 10
+            let bottom = screenHeight - safeAreaBottom - 2
+            return CGRect(x: x, y: bottom - circle,
+                          width: screenWidth - x - horizontalPadding, height: circle)
+        }
 
         return CGRect(
             x: horizontalPadding,
@@ -71,6 +83,12 @@ struct OverlaidRootView: View {
 
     var body: some View {
         RootTabView()
+            // Not drawn while the open player covers the screen: its glass,
+            // shadows and materials were still composited under the player on
+            // every frame it animated. Mounted throughout (state, scroll kept);
+            // shown the instant a collapse or pull-down starts.
+            .opacity(playerController.coversScreen ? 0 : 1)
+            .accessibilityHidden(playerController.coversScreen)
             .animation(.easeInOut(duration: 0.2), value: showMiniPlayer)
             .overlay {
                 // Wrapper + scoped animation so the mini player's insert/remove
@@ -90,6 +108,8 @@ struct OverlaidRootView: View {
                         // Conversation hide keeps its tuned spring.
                         .animation(.smooth(duration: 0.35), value: isConversationActive)
                         .animation(.easeInOut(duration: 0.25), value: conversationState.searchOpen)
+                        // Into / out of the minimized bar's row, with the bar.
+                        .animation(ConversationState.tabBarMotion, value: conversationState.tabBarMinimized)
                         // Slide up + fade in when a track starts (reverse on clear)
                         // instead of popping in/out.
                         .transition(.offset(y: 70).combined(with: .opacity))
@@ -116,7 +136,9 @@ struct OverlaidRootView: View {
             // intro tips showed their dim with no content.
             .overlay(alignment: .bottom) {
                 ToastHost()
-                    .padding(.bottom, playerController.tabBarHeight + playerController.miniPlayerAllowance + 10)
+                    .padding(.bottom, playerController.tabBarHeight
+                        + (conversationState.tabBarMinimized ? 0 : playerController.miniPlayerAllowance) + 10)
+                    .animation(ConversationState.tabBarMotion, value: conversationState.tabBarMinimized)
             }
             // Pushes that arrive while the app is open — the app's own banner
             // (top, inside the safe area), not the system's.
@@ -167,6 +189,11 @@ struct OverlaidRootView: View {
                     )
                     playerController.pendingProfileNavigation = nil
                 }
+            }
+            .onChange(of: playerController.pendingCollapse) { _, collapse in
+                guard collapse else { return }
+                withAnimation(.playerExpandAnimation) { expandSheet = false }
+                playerController.pendingCollapse = false
             }
             .onChange(of: playerController.pendingExpand) { _, expand in
                 guard expand else { return }

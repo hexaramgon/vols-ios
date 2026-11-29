@@ -449,7 +449,7 @@ extension UploadTrackScreen {
                 Text("Audio only")
                     .font(.appSubheadlineMedium)
                     .foregroundStyle(on ? Color.vText : Color.vText2)
-                UploadSwitch(isOn: on, scale: 1.25)
+                UploadSwitch(isOn: on)
             }
             .frame(minHeight: 44)
             .contentShape(.rect)

@@ -40,19 +40,12 @@ struct LibraryScreen: View {
 
 
     var pad: CGFloat { ViewConst.screenPaddings }
-    /// The page has scrolled under the header (shows its hairline).
-    @State private var scrolled = false
 
     /// Bottom inset so the last rows clear the tab bar + the mini-player.
     var bottomInset: CGFloat { playerController.contentBottomInset }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader("Library", scrolled: scrolled) {
-                HeaderIconButton(icon: .plus, size: 36) { playlistsVM.showCreate = true }
-                    .accessibilityLabel("New playlist")
-            }
-            .zIndex(1)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -63,13 +56,18 @@ struct LibraryScreen: View {
                     .padding(.top, 4)
                     .padding(.bottom, bottomInset + 24)
                 }
+                .minimizesTabBarOnScroll()
                 .scrollIndicators(.hidden)
-                .trackScrolledPastTop($scrolled)
                 .refreshable { await refresh() }
                 .onChange(of: router.rootResetTick) { _, _ in
                     // Re-tapping the Library tab: back to the top.
                     withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo("top", anchor: .top) }
                 }
+            }
+            // Glass header; the library scrolls under it (scroll-edge blur).
+            .screenHeader("Library") {
+                HeaderIconButton(icon: .plus, size: 36) { playlistsVM.showCreate = true }
+                    .accessibilityLabel("New playlist")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

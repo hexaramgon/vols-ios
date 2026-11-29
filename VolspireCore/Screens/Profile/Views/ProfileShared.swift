@@ -12,20 +12,25 @@ import SwiftUI
 // MARK: - Layout
 
 enum ProfileLayout {
-    /// Canonical banner crop aspect (width ÷ height), SHARED WITH THE WEB:
-    /// 16:9 — the middle ground between the iPhone hero's tall band and the
-    /// desktop web hero's wide strip. Each display aspect-fills its own shape
-    /// from the centre; the cropper's guides (`bannerGuides`) show both.
-    static let bannerCropAspect: CGFloat = 16.0 / 9.0
-    /// Exported banner width (px) — 2400×1350, so the iPhone hero (which fills
-    /// by HEIGHT, ~1130px at 3x) never has to upscale it.
+    /// Canonical cover crop aspect (width ÷ height): 5:2 — a wide strip.
+    /// Changed from 16:9 on 2026-11-21: the profile hero now shows the cover
+    /// as a strip (≈2.3:1 on an iPhone — see `phoneCoverAspect`) and the
+    /// desktop hero is ≈2.5:1, so a 5:2 crop is what both actually show;
+    /// 16:9 lost most of the picture. (The web's cropper is updated to match
+    /// separately.) Older 16:9 covers still fill the strip from the centre.
+    static let bannerCropAspect: CGFloat = 5.0 / 2.0
+    /// Exported cover width (px) — 2400×960, sharp at 3x on any phone.
     static let bannerOutputSize: CGFloat = 2400
-    /// What each platform's profile hero shows of a banner (width ÷ height):
-    /// the iPhone hero band (≈0.92) and the desktop web hero (≈2.5:1).
-    static let bannerGuides: [CropGuide] = [
-        CropGuide(label: "iPhone", aspect: 0.92),
-        CropGuide(label: "Desktop", aspect: 2.5),
-    ]
+    /// What the iPhone hero shows of a cover: the screen width over the
+    /// visible strip (status bar + `ProfileHeroView.coverHeight`).
+    @MainActor static var phoneCoverAspect: CGFloat {
+        UIScreen.size.width / (ViewConst.safeAreaInsets.top + ProfileHeroView.coverHeight)
+    }
+    /// The cropper's guide: what this iPhone's hero shows (the crop itself
+    /// is the desktop's ≈2.5:1).
+    @MainActor static var bannerGuides: [CropGuide] {
+        [CropGuide(label: "iPhone", aspect: phoneCoverAspect)]
+    }
     /// Two-column grid used by the Services + Packs tabs.
     static var grid: [GridItem] {
         [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]

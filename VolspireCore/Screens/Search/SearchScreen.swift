@@ -67,7 +67,7 @@ struct SearchScreen: View {
 private extension SearchScreen {
     var searchBar: some View {
         HStack(spacing: 12) {
-            BackButton(shadow: false)
+            BackButton()
 
             // The app's form field (web search page): borderless fill that
             // brightens on focus.

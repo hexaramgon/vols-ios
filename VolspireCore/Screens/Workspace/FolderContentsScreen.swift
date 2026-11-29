@@ -60,6 +60,7 @@ struct FolderContentsScreen: View {
                         .loadingCrossfade(viewModel.loadingState)
                 }
             }
+            .minimizesTabBarOnScroll()
             .task(id: viewModel.files.count) { await revealHighlight(proxy) }
         }
         .scrollIndicators(.hidden)
@@ -119,15 +120,18 @@ struct FolderContentsScreen: View {
         .sheet(isPresented: $viewModel.showMembers) { ManageMembersSheet(viewModel: viewModel) }
         .sheet(isPresented: $viewModel.showShareLink) {
             FolderShareLinkSheet(folderId: viewModel.folderId, folderName: viewModel.folderName,
-                                 initialLink: viewModel.shareLink) { viewModel.shareLink = $0 }
+                                 initialLink: viewModel.shareLink) { link in
+                // Made / turned off here: the card grows in or out.
+                withAnimation(.smooth(duration: 0.32)) { viewModel.shareLink = link }
+            }
         }
         .task {
             viewModel.workspace = workspaceStore
+            // The link (which needs the role from meta) loads alongside the
+            // files, not after them — see `shareLinkResolved`.
             async let files: Void = viewModel.loadFiles()
-            async let meta: Void = viewModel.loadFolderMeta()
-            _ = await (files, meta)
-            // Needs the role from the meta load.
-            await viewModel.loadShareLink()
+            async let metaAndLink: Void = viewModel.loadMetaAndShareLink()
+            _ = await (files, metaAndLink)
         }
     }
 }
@@ -140,12 +144,10 @@ private extension FolderContentsScreen {
     var hero: some View {
         VStack(alignment: .leading, spacing: 20) {
             // The cover, with the actions in a row in the far-right corner,
-            // on the cover's bottom edge. Narrow phones (where the full-size
-            // cover + both buttons don't fit) get the smaller cover instead.
-            ViewThatFits(in: .horizontal) {
-                coverRow(.lg)
-                coverRow(.lgCompact)
-            }
+            // on the cover's bottom edge. Always the compact size: picking
+            // the size by fit made it start big, then shrink as the owner's
+            // buttons loaded in.
+            coverRow(.lgCompact)
 
             VStack(alignment: .leading, spacing: 0) {
                 if let roleLine = viewModel.roleLine {
@@ -167,16 +169,18 @@ private extension FolderContentsScreen {
                         .padding(.top, 8)
                 }
                 metaRow.padding(.top, 12)
-                // Its own line under the meta row. The line's space is ALWAYS
-                // kept, so the hero is laid out the same with or without a
-                // link (none / expired): the pill just fades in or out in it.
-                publicLinkPill
-                    .padding(.top, 12)
-                    .opacity(hasLiveShareLink ? 1 : 0)
-                    .allowsHitTesting(hasLiveShareLink)
-                    .accessibilityHidden(!hasLiveShareLink)
+                // Never shared silently: while a public link is live it's a
+                // card right under the folder's details, part of the page.
+                if let link = viewModel.shareLink, !link.expired {
+                    PublicLinkCard(link: link, canManage: viewModel.isOwner) {
+                        viewModel.showShareLink = true
+                    }
+                    .padding(.top, 16)
+                    // Grows in place: a fade with a slight scale from its top
+                    // edge while the content below eases down to make room.
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
             }
-            .animation(.smooth(duration: 0.25), value: hasLiveShareLink)
 
         }
         .padding(.horizontal, 20)
@@ -195,24 +199,6 @@ private extension FolderContentsScreen {
             }
             .allowsHitTesting(false)
         }
-    }
-
-    /// "Public link" — visible while the folder has a live share link, so it's
-    /// never shared silently; opens the link's sheet. Its line's space is kept
-    /// either way (see `hero`).
-    var publicLinkPill: some View {
-        Button { viewModel.showShareLink = true } label: {
-            HStack(spacing: 5) {
-                LucideIcon(.link, .xs)
-                Text("Public link").font(.appCaptionMedium)
-            }
-            .foregroundStyle(Color.vText2)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Color.vControl, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Manage the folder's public link")
     }
 
     /// Up to 5 overlapping member avatars + "N members", "N items", "Created …".
@@ -247,7 +233,7 @@ private extension FolderContentsScreen {
         .lineLimit(1)
     }
 
-    /// Whether the hero shows the "Public link" line (a live link).
+    /// Whether the hero shows the public link card (a live link).
     var hasLiveShareLink: Bool {
         guard let link = viewModel.shareLink else { return false }
         return !link.expired
@@ -277,6 +263,19 @@ private extension FolderContentsScreen {
 private extension FolderContentsScreen {
     @ViewBuilder
     var content: some View {
+        // Until the public link's status is known, keep the skeleton — the
+        // link card lands with the files, never pushing them after.
+        if case .error = viewModel.loadingState {
+            loadedContent
+        } else if !viewModel.shareLinkResolved {
+            filesSkeleton
+        } else {
+            loadedContent
+        }
+    }
+
+    @ViewBuilder
+    var loadedContent: some View {
         switch viewModel.loadingState {
         case .idle, .loading:
             filesSkeleton
@@ -484,10 +483,16 @@ private extension FolderContentsScreen {
         return HStack(spacing: 14) {
             Group {
                 if audio {
+                    // The puck plays / pauses in place; the rest of the row
+                    // opens the player on the file.
                     LucideIcon(isPlaying ? .pauseFill : .playFill, .md)
                         .foregroundStyle(Color.vText)
                         .frame(width: 44, height: 44)
                         .background(Color.vSurface, in: Circle())
+                        .contentShape(Circle())
+                        .onTapGesture { play(file) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(isPlaying ? "Pause" : "Play")
                 } else {
                     LucideIcon(viewModel.icon(for: file), .lg)
                         .foregroundStyle(Color.vText2)
@@ -517,7 +522,7 @@ private extension FolderContentsScreen {
         .background(isCurrent || highlightedRowId == file.id ? Color.vRowActive : Color.clear,
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
-        .onTapGesture { play(file) }
+        .onTapGesture { open(file) }
         .id(file.id)
     }
 
@@ -675,6 +680,19 @@ private extension FolderContentsScreen {
         playerController.playWorkspace(queue, startAt: start.mediaId)
     }
 
+    /// A file row tapped: an audio file plays (if it isn't already) and
+    /// opens the player, where it's reviewed — waveform, comments pinned to
+    /// it, drag your avatar to comment at a moment. Anything else keeps the
+    /// old tap behaviour (a no-op for non-audio).
+    private func open(_ file: ApiFolderFile) {
+        guard viewModel.isAudio(file), file.type != "track" else {
+            play(file)
+            return
+        }
+        if playerController.state.currentMediaID != MediaID(file.fileId) { play(file) }
+        playerController.pendingExpand = true
+    }
+
     /// Maps a folder file to a play-queue item, or nil if it isn't playable audio.
     private func playItem(for file: ApiFolderFile) -> PlayerController.WorkspacePlayItem? {
         if file.type == "track", let audio = file.trackAudioUrl.flatMap({ URL(string: $0) }) {
@@ -726,8 +744,12 @@ private extension FolderContentsScreen {
                 OptionSheetRow(icon: .userPlus, title: "Manage members") {
                     pendingAction = .members; viewModel.showOptions = false
                 }
-                OptionSheetRow(icon: .link, title: viewModel.shareLink == nil ? "Share public link" : "Public link") {
-                    pendingAction = .shareLink; viewModel.showOptions = false
+                // No live link yet: make one here (a live link has the round
+                // share button in the hero and Manage on its card).
+                if !hasLiveShareLink {
+                    OptionSheetRow(icon: .link, title: "Share public link") {
+                        pendingAction = .shareLink; viewModel.showOptions = false
+                    }
                 }
                 // Packs are built on a computer; this is the phone's way in —
                 // the folder's files, already uploaded, straight into New Pack.

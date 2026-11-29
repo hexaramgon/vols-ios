@@ -118,8 +118,21 @@ final class FolderContentsViewModel {
     /// so the rename sheet pre-fills and the menu can gate on ownership.
     /// The owner's view of the folder's public link — drives the header pill.
     func loadShareLink() async {
+        defer { shareLinkResolved = true }
         guard isOwner else { return }
         shareLink = try? await supabaseService.getFolderShareLink(folderId: folderId)
+    }
+
+    /// The link's status is known (fetched, or not the owner's to see). The
+    /// file list waits for it, so the link card lands with the page instead
+    /// of shoving the files down after they've drawn.
+    private(set) var shareLinkResolved = false
+
+    /// Meta first (the link needs the role), then the link — run alongside
+    /// the files load.
+    func loadMetaAndShareLink() async {
+        await loadFolderMeta()
+        await loadShareLink()
     }
 
     func loadFolderMeta() async {

@@ -105,7 +105,12 @@ private extension NowPlayingInfoStrip {
             // Bottom-align the content so it sits low, right above the title (rather
             // than floating in the middle of the strip with a big gap below it).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .padding(.vertical, 12)
+            .padding(.top, 12)
+            // On AI tracks the "AI-generated" label hangs over the title into
+            // this strip's bottom edge — the description lifts clear of it
+            // (inside the strip's fixed height: nothing else moves).
+            .padding(.bottom, 12 + (controller.displayIsAI ? AIGeneratedLabel.clearance : 0))
+            .animation(.easeInOut(duration: 0.25), value: controller.displayIsAI)
             .environment(\.colorScheme, .dark)
             // Keep panel content within bounds — never let it spill onto the artwork /
             // like row above or the track title below.
@@ -136,22 +141,18 @@ private extension NowPlayingInfoStrip {
                 )
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
-                    // Layout only ever changes on a CONFIRMED response: the
-                    // skeleton holds the previous description's exact height,
-                    // then the block animates to the new track's real height
-                    // (down to one line, up to two — whatever it actually is).
+                    // Layout only ever changes on a CONFIRMED response: while
+                    // the detail is in flight, empty space holds the previous
+                    // description's exact height (no skeleton bar), then the
+                    // block animates to the new track's real height.
                     if !detailLoaded {
-                        // Detail still in flight — shimmer bones, never the
-                        // "No description" claim.
-                        aboutSkeleton
-                            .frame(height: descHeight, alignment: .topLeading)
-                            .transition(.opacity)
+                        Color.clear
+                            .frame(height: descHeight)
                     } else if let desc = controller.trackDetail?.description, !desc.isEmpty {
                         Text(desc)
                             .font(.appFootnote)
                             .lineLimit(2)
                             .foregroundStyle(Color.vText)
-                            .playerOverlayShadow()
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { descHeight = $0 })
                             .transition(.opacity)
                     }
@@ -172,12 +173,6 @@ private extension NowPlayingInfoStrip {
         // previous track's text fading out for 0.3s while the strip itself
         // faded back in after a swipe, so the old description showed first.
         .animation(detailLoaded ? .easeInOut(duration: 0.3) : nil, value: detailLoaded)
-    }
-
-    /// A single description-line bone (the strip shows text only).
-    var aboutSkeleton: some View {
-        Capsule().fill(Color.white.opacity(0.16)).frame(width: 170, height: 11)
-            .shimmering()
     }
 
     /// A bare icon action, sized and tinted like the transport's shuffle /

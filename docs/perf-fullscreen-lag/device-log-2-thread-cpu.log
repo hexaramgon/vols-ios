@@ -1,0 +1,248 @@
+[   0.254] LAUNCH iPhone iOS 27.2.1 maxFPS=60 thermal=0 lowPower=false cpus=6
+[   2.990] ‼︎ HITCH 656.7ms (frame 16.6ms, ~38 dropped)
+[   3.373] ‼︎ HITCH 383.1ms (frame 16.6ms, ~22 dropped)
+[   3.425] ‼︎ HITCH 51.5ms (frame 16.6ms, ~2 dropped)
+[   3.452] ‼︎ HITCH 27.3ms (frame 16.6ms, ~1 dropped)
+[   3.531] ‼︎ HITCH 38.1ms (frame 16.6ms, ~1 dropped)
+[   3.552] ‼︎ HITCH 28.5ms (frame 16.6ms, ~1 dropped)
+[   7.929] ‼︎ HITCH 33.6ms (frame 16.6ms, ~1 dropped)
+[   9.140] • audio.play — 32ab1d10-2d6e-4269-9a44-c3e5bedd985b.mp3 video=false prefetched=false cached=true
+[   9.141] ▶︎ audio.load — 17b3f9a0b91263a3658dcbf813746350c16d6399.mp3 [main]
+[   9.153] ◀︎ audio.load 11ms [main]
+[   9.153] ▶︎ audio.engineStart [main]
+[   9.233] ◀︎ audio.engineStart 80ms [main]
+[   9.349] • audio.firstTick
+[   9.372] • track.change — SEB - Heather (Tiktok Song) video=false
+[   9.373] ‼︎ HITCH 246.5ms (frame 16.6ms, ~14 dropped)
+[   9.380] ▶︎ palette.current — SEB - Heather (Tiktok Song) [main]
+[   9.410] ‼︎ HITCH 36.4ms (frame 16.6ms, ~1 dropped)
+[   9.420] ◀︎ palette.current 40ms [main]
+[  10.140] • feedPage.wash — SEB - Heather (Tiktok Song)
+[  10.152] ‼︎ HITCH 93.2ms (frame 16.6ms, ~5 dropped)
+[  10.595] • neighbors.warmup
+[  10.595] ▶︎ palette.neighbor — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  10.635] ◀︎ palette.neighbor 40ms [main]
+[  10.635] ▶︎ palette.neighbor — Weird Fishes⧸ Arpeggi (Radiohead) - Live Loop [main]
+[  10.678] ◀︎ palette.neighbor 43ms [main]
+[  10.893] ⧗ window fullscreen ON — cpu now 60%
+[  11.037] ‼︎ HITCH 47.1ms (frame 16.6ms, ~2 dropped) in fullscreen ON
+[  11.492]    threads: worker(pri 4) 30%, main 23%, worker(pri 47) 12%, worker(pri 56) 5%, worker(pri 37) 4%
+[  11.492] ⧖ window fullscreen ON done — frames 34, hitches 1, dropped≈2, worst 47.1ms, cpu avg 78% peak 101%, thermal 0
+[  11.492] ⧗ window fullscreen OFF — cpu now 102%
+[  12.108]    threads: worker(pri 4) 26%, main 24%, worker(pri 47) 15%, worker(pri 56) 13%, worker(pri 31) 8%
+[  12.108] ⧖ window fullscreen OFF done — frames 37, hitches 0, dropped≈0, worst 16.6ms, cpu avg 99% peak 121%, thermal 0
+[  12.109] ⧗ window fullscreen ON — cpu now 56%
+[  12.707]    threads: main 26%, worker(pri 47) 8%, com.apple.SwiftUI.AsyncRenderer 7%, AURemoteIO::IOThread 2%, worker(pri 37) 2%
+[  12.707] ⧖ window fullscreen ON done — frames 36, hitches 0, dropped≈0, worst 16.8ms, cpu avg 44% peak 54%, thermal 0
+[  12.707] ⧗ window fullscreen OFF — cpu now 40%
+[  13.342]    threads: main 22%, com.apple.SwiftUI.AsyncRenderer 8%, worker(pri 37) 3%, AURemoteIO::IOThread 2%, worker(pri 31) 2%
+[  13.342] ⧖ window fullscreen OFF done — frames 38, hitches 0, dropped≈0, worst 16.6ms, cpu avg 37% peak 42%, thermal 0
+[  13.342] ⧗ window fullscreen ON — cpu now 34%
+[  13.857]    threads: main 27%, com.apple.SwiftUI.AsyncRenderer 7%, worker(pri 47) 3%, AURemoteIO::IOThread 2%, worker(pri 37) 1%
+[  13.857] ⧖ window fullscreen ON done — frames 31, hitches 0, dropped≈0, worst 16.8ms, cpu avg 39% peak 40%, thermal 0
+[  13.857] ⧗ window fullscreen OFF — cpu now 36%
+[  14.505]    threads: main 23%, com.apple.SwiftUI.AsyncRenderer 8%, AURemoteIO::IOThread 2%, worker(pri 37) 1%, worker(pri 47) 0%
+[  14.505] ⧖ window fullscreen OFF done — frames 39, hitches 0, dropped≈0, worst 16.6ms, cpu avg 34% peak 39%, thermal 0
+[  14.505] ⧗ window fullscreen ON — cpu now 27%
+[  15.038]    threads: main 25%, com.apple.SwiftUI.AsyncRenderer 7%, AURemoteIO::IOThread 2%
+[  15.038] ⧖ window fullscreen ON done — frames 32, hitches 0, dropped≈0, worst 16.8ms, cpu avg 34% peak 37%, thermal 0
+[  15.039] ⧗ window fullscreen OFF — cpu now 32%
+[  15.805] • audio.play — 2ff4b716-b542-47e0-a504-8665c2840d22.mp3 video=false prefetched=false cached=true
+[  15.806] • track.change — Astrothunder outro perfect loop (slowed⧸reverb) video=false
+[  15.831] • feedPage.wash — SEB - Heather (Tiktok Song)
+[  15.831] • feedPage.wash — Astrothunder outro perfect loop (slowed⧸reverb)
+[  15.840] ▶︎ palette.current — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  15.840] ◀︎ palette.current 0ms [main]
+[  15.840] ‼︎ HITCH 40.0ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  15.949] ▶︎ audio.load — ef7e65f4816a43969d28867fe3eb952051664eff.mp3 [main]
+[  15.950] ◀︎ audio.load 1ms [main]
+[  15.966] • audio.firstTick
+[  15.967] ‼︎ HITCH 33.9ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  16.250]    threads: main 25%, com.apple.SwiftUI.AsyncRenderer 6%, worker(pri 4) 5%, worker(pri 37) 5%, AURemoteIO::IOThread 2%
+[  16.250] ⧖ window fullscreen OFF done — frames 71, hitches 2, dropped≈2, worst 40.0ms, cpu avg 44% peak 80%, thermal 0
+[  16.833] ‼︎ HITCH 68.1ms (frame 16.6ms, ~3 dropped)
+[  16.850] ⧗ window fullscreen ON — cpu now 36%
+[  17.043] • neighbors.warmup
+[  17.043] ▶︎ palette.neighbor — White Dress (Alternate Version) - Kanye West [main]
+[  17.081] ◀︎ palette.neighbor 38ms [main]
+[  17.400]    threads: worker(pri 4) 48%, main 27%, worker(pri 47) 6%, com.apple.SwiftUI.AsyncRenderer 4%, worker(pri 31) 2%
+[  17.400] ⧖ window fullscreen ON done — frames 33, hitches 0, dropped≈0, worst 16.6ms, cpu avg 91% peak 112%, thermal 0
+[  17.400] ⧗ window fullscreen OFF — cpu now 119%
+[  17.899]    threads: worker(pri 37) 32%, main 25%, worker(pri 47) 19%, worker(pri 4) 16%, com.apple.SwiftUI.AsyncRenderer 5%
+[  17.900] ⧖ window fullscreen OFF done — frames 30, hitches 0, dropped≈0, worst 16.6ms, cpu avg 100% peak 125%, thermal 0
+[  17.900] ⧗ window fullscreen ON — cpu now 61%
+[  18.350]    threads: main 27%, worker(pri 47) 16%, com.apple.SwiftUI.AsyncRenderer 5%, AURemoteIO::IOThread 2%, worker(pri 37) 0%
+[  18.350] ⧖ window fullscreen ON done — frames 27, hitches 0, dropped≈0, worst 16.8ms, cpu avg 50% peak 60%, thermal 0
+[  18.350] ⧗ window fullscreen OFF — cpu now 43%
+[  18.880]    threads: main 26%, com.apple.SwiftUI.AsyncRenderer 6%, worker(pri 47) 2%, AURemoteIO::IOThread 2%, worker(pri 37) 0%
+[  18.880] ⧖ window fullscreen OFF done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 36% peak 40%, thermal 0
+[  18.880] ⧗ window fullscreen ON — cpu now 33%
+[  19.398]    threads: main 24%, com.apple.SwiftUI.AsyncRenderer 5%, worker(pri 47) 4%, worker(pri 31) 3%, AURemoteIO::IOThread 2%
+[  19.399] ⧖ window fullscreen ON done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 38% peak 44%, thermal 0
+[  19.399] ⧗ window fullscreen OFF — cpu now 36%
+[  19.946]    threads: main 26%, com.apple.SwiftUI.AsyncRenderer 6%, AURemoteIO::IOThread 2%, worker(pri 47) 2%
+[  19.946] ⧖ window fullscreen OFF done — frames 33, hitches 0, dropped≈0, worst 16.6ms, cpu avg 35% peak 38%, thermal 0
+[  19.946] ⧗ window fullscreen ON — cpu now 30%
+[  20.463]    threads: main 28%, com.apple.SwiftUI.AsyncRenderer 6%, AURemoteIO::IOThread 2%
+[  20.463] ⧖ window fullscreen ON done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 36% peak 38%, thermal 0
+[  20.464] ⧗ window fullscreen OFF — cpu now 38%
+[  20.978]    threads: main 27%, com.apple.SwiftUI.AsyncRenderer 6%, AURemoteIO::IOThread 2%
+[  20.978] ⧖ window fullscreen OFF done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 35% peak 38%, thermal 0
+[  20.978] ⧗ window fullscreen ON — cpu now 32%
+[  21.512]    threads: main 29%, com.apple.SwiftUI.AsyncRenderer 6%, AURemoteIO::IOThread 2%
+[  21.512] ⧖ window fullscreen ON done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 37% peak 38%, thermal 0
+[  21.513] ⧗ window fullscreen OFF — cpu now 34%
+[  22.724]    threads: main 24%, com.apple.SwiftUI.AsyncRenderer 6%, AURemoteIO::IOThread 2%, worker(pri 37) 2%
+[  22.724] ⧖ window fullscreen OFF done — frames 74, hitches 0, dropped≈0, worst 16.6ms, cpu avg 34% peak 40%, thermal 0
+[  23.961] • audio.play — 32ab1d10-2d6e-4269-9a44-c3e5bedd985b.mp3 video=false prefetched=false cached=true
+[  23.962] • track.change — SEB - Heather (Tiktok Song) video=false
+[  23.987] • feedPage.wash — Astrothunder outro perfect loop (slowed⧸reverb)
+[  23.987] • feedPage.wash — SEB - Heather (Tiktok Song)
+[  23.997] ▶︎ palette.current — SEB - Heather (Tiktok Song) [main]
+[  23.997] ◀︎ palette.current 0ms [main]
+[  23.997] ‼︎ HITCH 42.3ms (frame 16.6ms, ~2 dropped)
+[  24.102] ▶︎ audio.load — 17b3f9a0b91263a3658dcbf813746350c16d6399.mp3 [main]
+[  24.102] ◀︎ audio.load 0ms [main]
+[  24.117] • audio.firstTick
+[  24.623] ⧗ window fullscreen ON — cpu now 44%
+[  24.832] ‼︎ HITCH 45.3ms (frame 16.6ms, ~2 dropped) in fullscreen ON
+[  25.125]    threads: main 27%, worker(pri 4) 18%, worker(pri 47) 7%, com.apple.SwiftUI.AsyncRenderer 3%, AURemoteIO::IOThread 2%
+[  25.125] ⧖ window fullscreen ON done — frames 28, hitches 1, dropped≈2, worst 45.3ms, cpu avg 58% peak 82%, thermal 0
+[  25.125] ⧗ window fullscreen OFF — cpu now 83%
+[  25.211] • neighbors.warmup
+[  25.638]    threads: worker(pri 4) 58%, main 27%, worker(pri 31) 17%, com.apple.SwiftUI.AsyncRenderer 5%, AURemoteIO::IOThread 2%
+[  25.638] ⧖ window fullscreen OFF done — frames 31, hitches 0, dropped≈0, worst 16.8ms, cpu avg 110% peak 117%, thermal 0
+[  25.638] ⧗ window fullscreen ON — cpu now 118%
+[  26.089]    threads: worker(pri 31) 33%, main 28%, com.apple.SwiftUI.AsyncRenderer 5%, AURemoteIO::IOThread 2%
+[  26.089] ⧖ window fullscreen ON done — frames 27, hitches 0, dropped≈0, worst 16.6ms, cpu avg 68% peak 89%, thermal 0
+[  26.090] ⧗ window fullscreen OFF — cpu now 51%
+[  26.690] • audio.play — 2ff4b716-b542-47e0-a504-8665c2840d22.mp3 video=false prefetched=false cached=true
+[  26.692] • track.change — Astrothunder outro perfect loop (slowed⧸reverb) video=false
+[  26.715] • feedPage.wash — SEB - Heather (Tiktok Song)
+[  26.715] • feedPage.wash — Astrothunder outro perfect loop (slowed⧸reverb)
+[  26.723] ▶︎ palette.current — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  26.723] ◀︎ palette.current 0ms [main]
+[  26.723] ‼︎ HITCH 38.9ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  26.751] ‼︎ HITCH 27.6ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  26.828] ▶︎ audio.load — ef7e65f4816a43969d28867fe3eb952051664eff.mp3 [main]
+[  26.828] ◀︎ audio.load 1ms [main]
+[  26.833] • audio.firstTick
+[  26.906] • audio.play — d7a47c8d-54dd-4a17-be9c-57f8ccbc543b.mp3 video=false prefetched=false cached=true
+[  26.907] ▶︎ audio.load — ee30fadc52d6631a49094f565f6d520fa7e82131.mp3 [main]
+[  26.909] ◀︎ audio.load 2ms [main]
+[  26.926] • audio.firstTick
+[  26.926] • track.change — White Dress (Alternate Version) - Kanye West video=false
+[  26.941] • feedPage.wash — White Dress (Alternate Version) - Kanye West
+[  26.948] • neighbors.warmup
+[  26.948] ▶︎ palette.current — White Dress (Alternate Version) - Kanye West [main]
+[  26.948] ◀︎ palette.current 0ms [main]
+[  26.948] ‼︎ HITCH 46.9ms (frame 16.6ms, ~2 dropped) in fullscreen OFF
+[  27.220] • audio.play — d517aab9-321e-4da3-9ca5-0ccadaa008b4.mp4 video=true prefetched=false cached=true
+[  27.220] ▶︎ video.setup — c0e31a6a5f044b9a26b927c2a976148419dfecbd.mp4 [main]
+[  27.250] ◀︎ video.setup 29ms [main]
+[  27.250] • track.change — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) video=true
+[  27.270] • feedPage.wash — White Dress (Alternate Version) - Kanye West
+[  27.277] ▶︎ palette.current — White Dress (Alternate Version) - Kanye West [main]
+[  27.277] ◀︎ palette.current 0ms [main]
+[  27.277] ▶︎ poster — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) [main]
+[  27.277] • neighbors.warmup
+[  27.277] ▶︎ palette.current — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) [main]
+[  27.278] ‼︎ HITCH 61.0ms (frame 16.6ms, ~3 dropped) in fullscreen OFF
+[  27.321] ‼︎ HITCH 38.9ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  27.321]    threads: main 29%, worker(pri 4) 18%, worker(pri 37) 6%, com.apple.SwiftUI.AsyncRenderer 4%, AURemoteIO::IOThread 2%
+[  27.321] ⧖ window fullscreen OFF done — frames 67, hitches 5, dropped≈8, worst 61.0ms, cpu avg 63% peak 107%, thermal 0
+[  27.333] ◀︎ palette.current 56ms [main]
+[  27.401] ▶︎ audio.load — fd83f67184e6d5380bb6554041e4e83abc05fae2.m4a [main]
+[  27.405] ◀︎ audio.load 3ms [main]
+[  27.414] • audio.firstTick
+[  27.572] • video.ready
+[  27.950] ⧗ window fullscreen ON — cpu now 57%
+[  28.043] ◀︎ poster 766ms [main]
+[  28.203] ‼︎ HITCH 53.5ms (frame 16.6ms, ~2 dropped) in fullscreen ON
+[  28.467]    threads: main 19%, worker(pri 37) 15%, worker(pri 4) 10%, worker(pri 47) 7%, AURemoteIO::IOThread 2%
+[  28.467] ⧖ window fullscreen ON done — frames 29, hitches 1, dropped≈2, worst 53.5ms, cpu avg 53% peak 72%, thermal 0
+[  28.467] ⧗ window fullscreen OFF — cpu now 88%
+[  28.483] • neighbors.warmup
+[  28.483] ▶︎ palette.neighbor — The Fate of Ophelia [main]
+[  28.527] ◀︎ palette.neighbor 44ms [main]
+[  29.001]    threads: worker(pri 4) 60%, main 21%, worker(pri 37) 20%, worker(pri 47) 2%, worker(pri 56) 2%
+[  29.001] ⧖ window fullscreen OFF done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 107% peak 112%, thermal 0
+[  29.001] ⧗ window fullscreen ON — cpu now 100%
+[  29.482]    threads: worker(pri 37) 31%, main 26%, AURemoteIO::IOThread 2%, worker(pri 47) 0%, com.apple.SwiftUI.AsyncRenderer 0%
+[  29.482] ⧖ window fullscreen ON done — frames 29, hitches 0, dropped≈0, worst 16.6ms, cpu avg 60% peak 75%, thermal 0
+[  29.482] ⧗ window fullscreen OFF — cpu now 41%
+[  29.998]    threads: main 29%, worker(pri 37) 5%, worker(pri 31) 2%, AURemoteIO::IOThread 2%
+[  29.999] ⧖ window fullscreen OFF done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 38% peak 45%, thermal 0
+[  29.999] ⧗ window fullscreen ON — cpu now 29%
+[  30.465]    threads: main 29%, worker(pri 37) 5%, worker(pri 47) 3%, AURemoteIO::IOThread 2%
+[  30.466] ⧖ window fullscreen ON done — frames 28, hitches 0, dropped≈0, worst 16.6ms, cpu avg 39% peak 42%, thermal 0
+[  30.466] ⧗ window fullscreen OFF — cpu now 39%
+[  31.339] ‼︎ HITCH 44.5ms (frame 16.6ms, ~2 dropped) in fullscreen OFF
+[  31.678]    threads: main 21%, worker(pri 37) 4%, AURemoteIO::IOThread 2%, com.apple.SwiftUI.AsyncRenderer 1%, worker(pri 47) 0%
+[  31.678] ⧖ window fullscreen OFF done — frames 72, hitches 1, dropped≈2, worst 44.5ms, cpu avg 28% peak 37%, thermal 0
+[  32.215] • audio.play — d7a47c8d-54dd-4a17-be9c-57f8ccbc543b.mp3 video=false prefetched=false cached=true
+[  32.216] • track.change — White Dress (Alternate Version) - Kanye West video=false
+[  32.235] • feedPage.wash — White Dress (Alternate Version) - Kanye West
+[  32.242] ▶︎ palette.current — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) [main]
+[  32.242] ◀︎ palette.current 0ms [main]
+[  32.242] ▶︎ palette.current — White Dress (Alternate Version) - Kanye West [main]
+[  32.242] ◀︎ palette.current 0ms [main]
+[  32.275] ‼︎ HITCH 48.5ms (frame 16.6ms, ~2 dropped)
+[  32.355] ▶︎ audio.load — ee30fadc52d6631a49094f565f6d520fa7e82131.mp3 [main]
+[  32.356] ◀︎ audio.load 1ms [main]
+[  32.359] • audio.firstTick
+[  32.877] ⧗ window fullscreen ON — cpu now 31%
+[  33.060] ‼︎ HITCH 34.1ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  33.174] ‼︎ HITCH 65.2ms (frame 16.6ms, ~3 dropped) in fullscreen ON
+[  33.393]    threads: main 28%, worker(pri 4) 14%, worker(pri 47) 2%, AURemoteIO::IOThread 2%, worker(pri 31) 2%
+[  33.393] ⧖ window fullscreen ON done — frames 27, hitches 2, dropped≈4, worst 65.2ms, cpu avg 51% peak 76%, thermal 0
+[  33.393] ⧗ window fullscreen OFF — cpu now 78%
+[  33.446] • neighbors.warmup
+[  33.875]    threads: worker(pri 4) 73%, main 28%, AURemoteIO::IOThread 2%, com.apple.SwiftUI.AsyncRenderer 2%, worker(pri 20) 0%
+[  33.875] ⧖ window fullscreen OFF done — frames 29, hitches 0, dropped≈0, worst 16.6ms, cpu avg 105% peak 116%, thermal 0
+[  33.876] ⧗ window fullscreen ON — cpu now 120%
+[  34.326]    threads: main 28%, worker(pri 4) 23%, worker(pri 31) 18%, worker(pri 47) 18%, worker(pri 37) 11%
+[  34.326] ⧖ window fullscreen ON done — frames 27, hitches 0, dropped≈0, worst 16.6ms, cpu avg 102% peak 126%, thermal 0
+[  34.327] ⧗ window fullscreen OFF — cpu now 61%
+[  34.960] • audio.play — d517aab9-321e-4da3-9ca5-0ccadaa008b4.mp4 video=true prefetched=false cached=true
+[  34.962] ▶︎ video.setup — c0e31a6a5f044b9a26b927c2a976148419dfecbd.mp4 [main]
+[  34.967] ◀︎ video.setup 5ms [main]
+[  34.967] • track.change — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) video=true
+[  34.992] • feedPage.wash — White Dress (Alternate Version) - Kanye West
+[  34.999] ▶︎ palette.current — White Dress (Alternate Version) - Kanye West [main]
+[  34.999] ◀︎ palette.current 0ms [main]
+[  34.999] ▶︎ palette.current — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) [main]
+[  34.999] ◀︎ palette.current 0ms [main]
+[  35.000] ‼︎ HITCH 43.6ms (frame 16.6ms, ~2 dropped) in fullscreen OFF
+[  35.044] ‼︎ HITCH 43.9ms (frame 16.6ms, ~2 dropped) in fullscreen OFF
+[  35.073] ‼︎ HITCH 29.0ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  35.124] ▶︎ audio.load — fd83f67184e6d5380bb6554041e4e83abc05fae2.m4a [main]
+[  35.126] ◀︎ audio.load 2ms [main]
+[  35.146] • audio.firstTick
+[  35.304] • video.ready
+[  35.539]    threads: main 28%, worker(pri 37) 9%, worker(pri 47) 6%, worker(pri 4) 3%, worker(pri 31) 2%
+[  35.539] ⧖ window fullscreen OFF done — frames 70, hitches 3, dropped≈5, worst 43.9ms, cpu avg 52% peak 86%, thermal 0
+[  35.590] ⧗ window fullscreen ON — cpu now 38%
+[  35.861] ‼︎ HITCH 39.9ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  35.913] ‼︎ HITCH 51.2ms (frame 16.6ms, ~2 dropped) in fullscreen ON
+[  36.125]    threads: main 31%, worker(pri 4) 10%, worker(pri 37) 7%, AURemoteIO::IOThread 2%, worker(pri 47) 1%
+[  36.125] ⧖ window fullscreen ON done — frames 28, hitches 2, dropped≈3, worst 51.2ms, cpu avg 51% peak 64%, thermal 0
+[  36.125] ⧗ window fullscreen OFF — cpu now 76%
+[  36.241] • neighbors.warmup
+[  36.639]    threads: worker(pri 4) 71%, main 27%, AURemoteIO::IOThread 2%, worker(pri 37) 0%
+[  36.639] ⧖ window fullscreen OFF done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 100% peak 109%, thermal 0
+[  36.640] ⧗ window fullscreen ON — cpu now 110%
+[  37.139]    threads: main 29%, worker(pri 37) 13%, AURemoteIO::IOThread 2%, worker(pri 47) 0%
+[  37.139] ⧖ window fullscreen ON done — frames 30, hitches 0, dropped≈0, worst 16.6ms, cpu avg 45% peak 96%, thermal 0
+[  37.139] ⧗ window fullscreen OFF — cpu now 34%
+[  37.671]    threads: main 29%, AURemoteIO::IOThread 2%, worker(pri 37) 0%, worker(pri 47) 0%
+[  37.671] ⧖ window fullscreen OFF done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 31% peak 33%, thermal 0
+[  37.671] ⧗ window fullscreen ON — cpu now 29%
+[  38.203]    threads: main 29%, AURemoteIO::IOThread 2%, worker(pri 37) 1%
+[  38.203] ⧖ window fullscreen ON done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 31% peak 32%, thermal 0
+[  38.203] ⧗ window fullscreen OFF — cpu now 32%
+[  39.000] ‼︎ HITCH 66.6ms (frame 16.6ms, ~3 dropped) in fullscreen OFF
+[  39.416]    threads: main 23%, worker(pri 4) 6%, worker(pri 37) 4%, AURemoteIO::IOThread 1%, com.apple.SwiftUI.AsyncRenderer 1%
+[  39.416] ⧖ window fullscreen OFF done — frames 71, hitches 1, dropped≈3, worst 66.6ms, cpu avg 37% peak 70%, thermal 0
+[  40.271] • neighbors.warmup
+[  59.771] ‼︎ HITCH 270.0ms (frame 16.6ms, ~15 dropped)

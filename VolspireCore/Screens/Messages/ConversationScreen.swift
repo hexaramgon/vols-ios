@@ -242,21 +242,14 @@ struct ConversationScreen: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Button {
-                // Drop the keyboard first so the input bar doesn't strand mid-screen
-                // during the pop animation (matches the swipe-back behaviour).
+            // The shared glass back button. Drop the keyboard first so the
+            // input bar doesn't strand mid-screen during the pop animation
+            // (matches the swipe-back behaviour).
+            GlassBackButton {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 dismiss()
-            } label: {
-                // Same Lucide glyph + token as the shared BackButton, so every
-                // screen's chevron reads identically (the old SF symbol rendered
-                // ~25% larger at the same point size).
-                LucideIcon(.chevronLeft, size: ViewConst.backIconSize)
-                    .foregroundStyle(Color.vText)
-                    .frame(width: 36, height: 40)
-                    .minimumHitArea(for: 36)
             }
-            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
 
             // Avatar + name open the sender's profile (slides in on the nav stack).
             Button {
@@ -337,10 +330,11 @@ struct ConversationScreen: View {
             .lineLimit(1)
     }
 
-    /// Trailing "…" — report or block the other participant.
-    /// The plain, larger header "…", matching the folder / profile / listing headers.
+    /// Trailing "…" — report or block the other participant. A glass
+    /// circle, matching the folder / profile / listing headers.
     private var conversationMenu: some View {
-        HeaderIconButton(icon: .ellipsis, size: ViewConst.heroOverlayIconSize) { showUserOptions = true }
+        HeaderIconButton(icon: .ellipsis) { showUserOptions = true }
+            .environment(\.inGlassBar, true)
             .accessibilityLabel("Conversation options")
     }
 

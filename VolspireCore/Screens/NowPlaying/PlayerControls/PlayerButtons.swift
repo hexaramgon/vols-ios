@@ -47,27 +47,8 @@ struct PlayerButtons: View {
             // Play/Pause — white circle with the outline glyph in black (the
             // web's centre button). While the track is loading, the button is
             // disabled + dimmed.
-            Button { model.onPlayPause() } label: {
-                ZStack {
-                    Circle()
-                        .fill(.white)
-                        .frame(width: playCircle, height: playCircle)
-                        // Deliberately NOT `playerOverlayShadow()`: that's tuned
-                        // for thin glyphs, and its tight near-black layer would
-                        // draw a hard rim around a solid disc. This one reads as
-                        // depth (the web's shadow-lg).
-                        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-                    LucideIcon(model.state.isPlaying ? .pause : .play, size: playGlyphSize)
-                        .foregroundStyle(.black)
-                        .offset(x: model.state.isPlaying ? 0 : 2) // the web's ml-0.5 optical nudge
-                        .contentTransition(.identity)
-                        .animation(nil, value: model.state.isPlaying) // swap instantly, no animation
-                }
-                .opacity(model.isLoadingTrack ? 0.4 : 1)
-            }
-            // No dim/recolor while held — the white circle should stay put.
-            .buttonStyle(NoHighlightButtonStyle())
-            .disabled(model.isLoadingTrack)
+            PlayPauseCircleButton(diameter: playCircle, glyphSize: playGlyphSize,
+                                  fill: .white, glyph: .black)
 
             Spacer(minLength: 0)
 
@@ -96,10 +77,10 @@ struct PlayerButtons: View {
         }
     }
 
-    /// Shuffle / repeat: resting white at 64%, the accent at full when on.
+    /// Shuffle / repeat: resting white at 64%, the light accent at full when on.
     private func toggleGlyph(_ icon: LucideIcon.Name, on: Bool) -> some View {
         LucideIcon(icon, size: toggleSize)
-            .foregroundStyle(on ? AnyShapeStyle(LinearGradient.sendAccent) : AnyShapeStyle(Color.white))
+            .foregroundStyle(on ? Color.vAccentLight : Color.white)
             .opacity(on ? 1 : restingOpacity)
             .frame(width: toggleColumn, height: toggleColumn)
             .contentShape(.rect)
@@ -119,6 +100,52 @@ struct PlayerButtons: View {
     }
 }
 
+
+/// The player's play / pause: a solid circle with the outline glyph,
+/// a soft shadow for depth, the play glyph nudged right optically, an
+/// instant swap, and dimmed + disabled while the track loads. Shared by the
+/// track player (white / black) and the workspace file player (themed ink),
+/// so the two can't drift apart.
+struct PlayPauseCircleButton: View {
+    @Environment(PlayerController.self) private var model
+    var diameter: CGFloat = 64
+    var glyphSize: CGFloat = 28
+    var fill: Color = .white
+    var glyph: Color = .black
+    /// The file player's look: solid glyphs, no shadow (same behaviour).
+    var filledGlyph = false
+    var shadow = true
+
+    var body: some View {
+        Button { model.onPlayPause() } label: {
+            ZStack {
+                Circle()
+                    .fill(fill)
+                    .frame(width: diameter, height: diameter)
+                    // Deliberately NOT `playerOverlayShadow()`: that's tuned
+                    // for thin glyphs, and its tight near-black layer would
+                    // draw a hard rim around a solid disc. This one reads as
+                    // depth (the web's shadow-lg).
+                    .shadow(color: .black.opacity(shadow ? 0.25 : 0), radius: 8, y: 4)
+                LucideIcon(icon, size: glyphSize)
+                    .foregroundStyle(glyph)
+                    .offset(x: model.state.isPlaying || filledGlyph ? 0 : 2) // the web's ml-0.5 optical nudge
+                    .contentTransition(.identity)
+                    .animation(nil, value: model.state.isPlaying) // swap instantly, no animation
+            }
+            .opacity(model.isLoadingTrack ? 0.4 : 1)
+        }
+        // No dim/recolor while held — the circle should stay put.
+        .buttonStyle(NoHighlightButtonStyle())
+        .disabled(model.isLoadingTrack)
+        .accessibilityLabel(model.state.isPlaying ? "Pause" : "Play")
+    }
+
+    private var icon: LucideIcon.Name {
+        if filledGlyph { return model.state.isPlaying ? .pauseFill : .playFill }
+        return model.state.isPlaying ? .pause : .play
+    }
+}
 
 /// A button style that never changes appearance on press (no dim, no recolor,
 /// no scale) — used for the play/pause circle so it stays static while held.

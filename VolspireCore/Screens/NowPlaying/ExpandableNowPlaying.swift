@@ -26,6 +26,7 @@ struct ExpandableNowPlaying: View {
     @State private var drag = PlayerDragState()
     /// Full-screen mode + the feed swipe.
     @State private var stage = PlayerStageModel()
+    @Environment(\.scenePhase) private var scenePhase
     /// Settings → "Low Power Visualizer": renders the visualizer at the lean
     /// 1.25× profile. Live — flipping it while watching rebuilds on the spot.
     @AppStorage(SettingsKeys.visualizerLowPower) private var visualizerLowPower = false
@@ -33,6 +34,8 @@ struct ExpandableNowPlaying: View {
     @Namespace private var composerNamespace
     /// The one-time "tap to go full screen" coach mark (FullScreenTapHint),
     /// then its second step in full-screen mode ("swipe up for the next track").
+    /// The app's own scheme (the file player follows it).
+    @Environment(\.colorScheme) private var appColorScheme
     @State private var showTapHint = false
     @State private var showSwipeHint = false
     /// When the current track began playing — the hint lands 1.2s after it.
@@ -47,6 +50,9 @@ struct ExpandableNowPlaying: View {
 
     var body: some View {
         expandableNowPlaying
+            // The collapsed player's height — the mini-player's usual 56pt, or
+            // the minimized tab bar's (it sits in the bar's row then).
+            .environment(\.miniPlayerHeight, collapsedFrame.height)
             // "Swipe left for comments" (once): the first time the player
             // moves to another track — any way — while open on the artwork.
             .modifier(CommentsSwipeHintHost(
@@ -88,6 +94,13 @@ struct ExpandableNowPlaying: View {
                     selectedPanel = panel
                 }
             }
+            // Full-screen (swipe) mode is a feed: the page you're on loops
+            // until you swipe away, instead of moving on by itself when the
+            // track ends. Only while the app is in front — in the background
+            // or on the lock screen the queue plays through as usual.
+            .onChange(of: expanded && stage.stageFullScreen && scenePhase == .active, initial: true) { _, loops in
+                model.player?.loopsCurrentTrack = loops
+            }
             .onChange(of: model.state.currentMediaID?.value) { _, _ in
                 stage.trackDidChange(to: model.state.currentMediaID)
                 playbackStartedAt = model.state.isPlaying ? .now : nil
@@ -114,7 +127,7 @@ struct ExpandableNowPlaying: View {
                     // Its swipe drives the real feed: the next track rides
                     // the finger, and a full swipe moves to it.
                     FullScreenSwipeHintOverlay(
-                        onDrag: { stage.dragFeed($0, height: UIScreen.size.height) },
+                        onDrag: { stage.dragFeed($0, height: UIScreen.size.height, controller: model) },
                         onRelease: { projected in
                             let height = UIScreen.size.height
                             stage.settleFeed(projected: max(projected, -height), height: height, controller: model)
@@ -189,6 +202,16 @@ private extension ExpandableNowPlaying {
                     )
                 }
                 .frame(width: UIScreen.size.width, height: UIScreen.size.height, alignment: .top)
+                // Solid black below the clip (Reels-style), not the colour
+                // mesh: the mesh changes colour after a track switch, which
+                // showed as the area under the video fading in late.
+                // The black runs on past the top and bottom of the screen:
+                // during a feed swipe this layer travels one frame ahead of
+                // the pager's pages, so on a fast swipe a gap opened between
+                // the video's page and the next one (up to ~100pt), and the
+                // player's light colour wash showed through it as a band.
+                // The extra black fills that gap; at rest it's off screen.
+                .background(Color.black.padding(.vertical, -UIScreen.size.height * 0.4))
         }
     }
 
@@ -248,16 +271,16 @@ private extension ExpandableNowPlaying {
         }
     }
 
-    /// A workspace file is playing: the player is locked to its comments
-    /// (no swiping back to the artwork panel).
-    var commentsLocked: Bool {
-        model.currentFileId != nil
-    }
+    /// Nothing locks the player to its comments any more: a workspace file
+    /// gets its own player (FilePlayerView) with the list in a sheet.
+    var commentsLocked: Bool { false }
 
     /// Full-screen mode can be toggled right now: expanded, on the artwork
     /// panel (never while reading comments) — any track.
     var fullScreenAvailable: Bool {
-        expanded && selectedPanel == 0
+        // Not for a workspace file: its player is a waveform you scrub and
+        // comment on, nothing to go immersive over.
+        expanded && selectedPanel == 0 && model.currentFileId == nil
     }
 
     /// Full-screen mode is on: vertical drags page tracks instead of dismissing
@@ -270,7 +293,22 @@ private extension ExpandableNowPlaying {
     /// are consumed by them and never reach this.
     func onPlayerTap() {
         guard fullScreenAvailable else { return }
+        // No scrubber redraws while the controls animate (see `holdProgress`).
+        model.holdProgress(for: 0.36)
         stage.toggleFullScreen()
+    }
+
+    /// The card's own shape (NowPlayingBackground's) for a workspace file;
+    /// for anything else a rect far larger than the view, so nothing clips.
+    @ViewBuilder
+    var fileCardMask: some View {
+        if model.currentFileId != nil {
+            RoundedRectangle(cornerRadius: expanded ? (isFullyExpanded ? 0 : UIScreen.deviceCornerRadius)
+                                                    : collapsedFrame.height / 2,
+                             style: .continuous)
+        } else {
+            Rectangle().padding(-4000)
+        }
     }
 
     var expandableNowPlaying: some View {
@@ -281,8 +319,12 @@ private extension ExpandableNowPlaying {
                     colors: model.colors,
                     meshColors: model.meshColors,
                     expanded: expanded,
-                    isFullExpanded: isFullyExpanded
+                    isFullExpanded: isFullyExpanded,
+                    plain: model.currentFileId != nil
                 )
+                // Black over the colour wash while the feed is moving, so the
+                // wash can never show between two sliding pages.
+                FeedGapFloor(stage: stage)
                 // Portrait video → fill the whole player TikTok/Reels-style, behind
                 // the controls. Scrims keep the top (status bar) and bottom (transport)
                 // legible; a blur fades in as the comments panel slides over it.
@@ -298,11 +340,12 @@ private extension ExpandableNowPlaying {
                                 // The feed swipe drags the video itself (the
                                 // controls stay put), fading as it leaves.
                                 .modifier(FeedStageEffect(stage: stage))
-                                // Hidden until the clip is actually playing,
-                                // then fades in as the cover fades out — no
-                                // half-loaded video peeking out behind it.
+                                // Hidden until the clip is actually drawing.
+                                // A hard cut both ways: arriving, the first-
+                                // frame plate above it covers the switch;
+                                // leaving, it must be gone before the next
+                                // track's picture shows (never both at once).
                                 .opacity(model.videoReady ? 1 : 0)
-                                .animation(.easeInOut(duration: 0.35), value: model.videoReady)
                                 .fullBleedLayer(isFullyExpanded: isFullyExpanded)
                                 .opacity(expanded ? 1 : 0)
                                 .animation(.playerExpandAnimation, value: expanded)
@@ -349,8 +392,13 @@ private extension ExpandableNowPlaying {
                 // The expanded player stays dark in light mode (like the web's
                 // theme-dark player); the mini player themes with the app.
                 // Scoped, never `.preferredColorScheme` (that hits the window).
-                .alwaysDark()
+                // A workspace file's player (FilePlayerView) themes with the
+                // app instead, like the rest of the workspace.
+                // (A plain value, not a conditional modifier, so stepping
+                // between a file and a track never rebuilds the player.)
+                .environment(\.colorScheme, model.currentFileId == nil ? .dark : appColorScheme)
                 ExpandProgressTracker(drag: drag)
+                CoverageReporter(drag: drag, expanded: expanded, controller: model)
             }
             // Tap on empty space toggles full-screen mode.
             // NOTE: deliberately NO `.contentShape` here. The expanded player is
@@ -362,7 +410,14 @@ private extension ExpandableNowPlaying {
             // isn't clipped), turning it into an invisible tap-catcher that
             // made the tab bar unresponsive after dismissing the player.
             .onTapGesture { onPlayerTap() }
-            .frame(height: expanded ? nil : ViewConst.compactNowPlayingHeight, alignment: .top)
+            .frame(height: expanded ? nil : collapsedFrame.height, alignment: .top)
+            // A workspace file's player lives INSIDE the card: revealed as the
+            // card grows from the mini player, hidden as it shrinks. (Its
+            // full-size layout overflows this frame, and used to float over
+            // the page while the card was still small.) Here the mask's
+            // bounds ARE the animating card. Tracks: an oversized rect, so
+            // nothing of theirs is clipped.
+            .mask { fileCardMask }
             .frame(maxHeight: .infinity, alignment: .bottom)
             .padding(.bottom, insets.bottom)
             .padding(.leading, insets.leading)
@@ -389,6 +444,9 @@ private extension ExpandableNowPlaying {
 
     func handleGestureChange(value: PanGesture.Value, viewSize: CGSize) {
         guard expanded else { return }
+        // The file waveform (scrub / your comment's marker) owns this touch.
+        if drag.surfaceDragActive { drag.surfaceClaimed = true }
+        guard !drag.surfaceClaimed else { return }
         let dx = value.translation.width
         let dy = value.translation.height
 
@@ -425,7 +483,8 @@ private extension ExpandableNowPlaying {
         // Horizontal swipe: slide the panels live under the finger, with a little
         // resistance when there's no panel to slide to.
         if drag.axis == .horizontal {
-            guard !commentsLocked else { return }
+            // A workspace file's player has no panels to swipe between.
+            guard !commentsLocked, model.currentFileId == nil else { return }
             var x = dx
             if (selectedPanel == 0 && x > 0) || (selectedPanel == 1 && x < 0) {
                 x *= 0.25
@@ -441,7 +500,7 @@ private extension ExpandableNowPlaying {
             // Pro): the portrait backdrop is screen-tall, so paging by the
             // shorter view left its bottom ~96pt showing at the top after a
             // swipe. Same height the swipe-hint overlay already uses.
-            stage.dragFeed(dy - drag.baselineY, height: UIScreen.size.height)
+            stage.dragFeed(dy - drag.baselineY, height: UIScreen.size.height, controller: model)
             return
         }
 
@@ -456,6 +515,10 @@ private extension ExpandableNowPlaying {
 
     func handleGestureEnd(value: PanGesture.Value, viewSize: CGSize) {
         guard expanded else { return }
+        guard !drag.surfaceClaimed, !drag.surfaceDragActive else {
+            drag.resetGesture()
+            return
+        }
         let axis = drag.axis
         let armed = drag.dismissArmed
         let baseline = drag.baselineY
@@ -476,7 +539,8 @@ private extension ExpandableNowPlaying {
 
         // Horizontal swipe → settle to the nearest panel (with a slide).
         if axis == .horizontal {
-            guard !commentsLocked else { return }
+            // A workspace file's player has no panels to swipe between.
+            guard !commentsLocked, model.currentFileId == nil else { return }
             let projected = value.translation.width + value.velocity.width / 6
             withAnimation(.smooth(duration: 0.32)) {
                 if projected < -viewSize.width * 0.2 {
@@ -491,7 +555,12 @@ private extension ExpandableNowPlaying {
 
         if axis == .vertical, feedSwipeEnabled, !topDismiss {
             let projected = (value.translation.height - baseline) + value.velocity.height / 5
-            stage.settleFeed(projected: projected, height: UIScreen.size.height, controller: model)
+            stage.settleFeed(
+                projected: projected,
+                height: UIScreen.size.height,
+                velocity: value.velocity.height,
+                controller: model
+            )
             return
         }
         // Any other ending must not strand a feed drag mid-screen (e.g. full
@@ -543,6 +612,25 @@ private extension View {
     }
 }
 
+/// A black floor over the player's colour wash for as long as the feed is
+/// moving (drag, slide, or landed ahead of playback) in full-screen mode.
+/// There every page draws its own full-screen background, so the wash is
+/// never meant to be seen — but the pages and the live video don't move in
+/// perfect step, and on a fast swipe (and for a frame as it lands) the wash
+/// showed between them as a light band. Reads the per-frame drag here so
+/// only this view re-renders.
+private struct FeedGapFloor: View {
+    let stage: PlayerStageModel
+
+    var body: some View {
+        let moving = stage.stageFullScreen
+            && (stage.feedDragY != 0 || stage.feedCommitting || stage.anchorOverride != nil)
+        Color.black
+            .opacity(moving ? 1 : 0)
+            .allowsHitTesting(false)
+    }
+}
+
 extension Animation {
     /// The player's expand / collapse curve.
     static let playerExpandAnimation: Animation = .smooth(duration: 0.3, extraBounce: 0)
@@ -556,3 +644,34 @@ extension Animation {
         .environment(playerController)
         .environment(dependencies)
 }
+
+/// Tells the controller when the open player covers the whole screen: open
+/// for a beat (the expand animation done) and not being pulled down. Reads the
+/// per-frame drag here, in a tiny view, so the player itself doesn't redraw.
+private struct CoverageReporter: View {
+    let drag: PlayerDragState
+    let expanded: Bool
+    let controller: PlayerController
+
+    private struct Key: Equatable {
+        let expanded: Bool
+        let dragging: Bool
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .task(id: Key(expanded: expanded, dragging: drag.offsetY > 0.5)) {
+                guard expanded, drag.offsetY <= 0.5 else {
+                    // Collapsing or being pulled down: the app shows at once.
+                    if controller.coversScreen { controller.coversScreen = false }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+                controller.coversScreen = true
+            }
+    }
+}
+

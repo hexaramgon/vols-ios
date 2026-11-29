@@ -14,6 +14,7 @@ import XCTest
 ///   tapxy <x> <y>          tap at a point (points, window coordinates)
 ///   longxy <x> <y>         1s press at a point
 ///   drag <x1> <y1> <x2> <y2>
+///   holddrag <x1> <y1> <x2> <y2>   press 0.8s, then drag (press-and-hold, then slide)
 ///   type <text>            type into the focused field
 ///   clear <label>          focus a field and delete its contents
 ///   wait <seconds>
@@ -88,6 +89,11 @@ final class DriverUITests: XCTestCase {
             let a = origin.withOffset(CGVector(dx: n[0], dy: n[1]))
             let b = origin.withOffset(CGVector(dx: n[2], dy: n[3]))
             a.press(forDuration: 0.05, thenDragTo: b); return "ok"
+        case "holddrag":
+            guard n.count == 4 else { return "usage: holddrag x1 y1 x2 y2" }
+            let a = origin.withOffset(CGVector(dx: n[0], dy: n[1]))
+            let b = origin.withOffset(CGVector(dx: n[2], dy: n[3]))
+            a.press(forDuration: 0.8, thenDragTo: b, withVelocity: .slow, thenHoldForDuration: 0.3); return "ok"
         case "type":
             app.typeText(arg); return "ok"
         case "clear":

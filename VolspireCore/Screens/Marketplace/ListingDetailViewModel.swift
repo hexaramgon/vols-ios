@@ -183,7 +183,7 @@ final class ListingDetailViewModel {
         do {
             let convoId = try await service.respondToListing(listingId: listing.listingId, message: trimmed)
             existingConvoId = convoId
-            listings?.listingResponded(listing.listingId)
+            listings?.listingResponded(listing.listingId, convoId: convoId)
             Haptics.success()
             return (convoId, nil)
         } catch {

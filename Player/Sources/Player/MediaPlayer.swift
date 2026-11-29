@@ -39,6 +39,10 @@ public final class MediaPlayer {
     /// the first, `.one` loops the current track when it ends. Next / Previous
     /// still move between tracks in every mode.
     public var repeatMode: RepeatMode = .off
+    /// The playing track starts over when it ends instead of moving on —
+    /// set while the full-screen feed is on screen (a feed page loops until
+    /// it's swiped away). Independent of `repeatMode`, which it leaves alone.
+    public var loopsCurrentTrack = false
     /// Shuffle mode. On: `items` becomes a shuffled reordering of the queue with
     /// the current track pinned first; off restores the order the queue was
     /// started with. Persists across queue swaps — a queue started while shuffle
@@ -62,6 +66,11 @@ public final class MediaPlayer {
 
     /// Post-effects audio node the visualizer taps — see `URLAudioPlayer`.
     public var visualizerAudioNode: AVAudioNode { urlPlayer.visualizerAudioNode }
+
+    /// The downloaded file the player is playing for `url`, if that's the
+    /// current item and it's on disk (lets a waveform read it without a
+    /// second download).
+    public func localFile(for url: URL) -> URL? { urlPlayer.localFile(for: url) }
     private var interruptedMediaID: MediaID?
     /// Where playback was when the interruption hit — restored on resume.
     private var interruptedElapsedTime: TimeInterval = 0
@@ -90,6 +99,12 @@ public final class MediaPlayer {
     }
 
     // MARK: - Public Playback Controls
+
+    /// The local copy of a track's media, if it's already on disk (played or
+    /// read ahead) — e.g. to grab a video's first frame without the network.
+    public func cachedFile(for url: URL) -> URL? {
+        AudioFileCache.file(for: url)
+    }
 
     /// Whether a URL plays as video. Drives BOTH the engine's video mode and the
     /// app's display mode — one list, so they can't disagree.
@@ -171,7 +186,18 @@ public final class MediaPlayer {
         playItem(at: nextIndex)
     }
 
+    /// The playhead right now (see `URLAudioPlayer.currentPosition`) —
+    /// `progress` only updates 10 times a second.
+    public var currentTime: TimeInterval { urlPlayer.currentPosition }
+
     public func seek(to time: TimeInterval) {
+        // Nothing loaded (the queue finished and parked on its first item):
+        // there's no file to seek in yet, so remember the spot and start
+        // there when Play reloads it — it used to restart from 0:00.
+        if urlPlayer.currentURL == nil, let mediaID = state.currentMediaID {
+            pendingResumeSeek = (mediaID, time)
+            return
+        }
         urlPlayer.seek(to: time)
         updateSystemNowPlaying()
     }
@@ -343,23 +369,27 @@ private extension MediaPlayer {
         [pinned] + items.filter { $0 != pinned }.shuffled()
     }
 
-    /// Download the next TWO tracks ahead of time so skipping (or a quick
-    /// double swipe in the full-screen feed) has no download gap — the lock
-    /// screen never flips to paused on skip. Read-ahead for anything outside
-    /// that window is dropped, so swiping never piles up downloads.
+    /// Download the next few tracks ahead of time (how many depends on the
+    /// network — `ReadAheadPolicy`) so skipping, or a run of quick swipes in
+    /// the full-screen feed, has no download gap — the lock screen never
+    /// flips to paused on skip. Nearest first, a couple at a time. Read-ahead
+    /// for anything outside that window is dropped, so swiping never piles up
+    /// downloads.
     func prefetchNextTrack(after index: Int) {
         guard items.count > 1 else { return }
-        var keep: Set<URL> = []
-        for step in 1...min(2, items.count - 1) {
+        var ahead: [URL] = []
+        for step in 1...min(ReadAheadPolicy.trackCount, items.count - 1) {
             let i = (index + step) % items.count
             guard i != index,
                   let id = items[safe: i],
-                  let url = mediaState?.metaOfMedia(withID: id)?.audioURL
+                  let url = mediaState?.metaOfMedia(withID: id)?.audioURL,
+                  !ahead.contains(url)
             else { continue }
-            keep.insert(url)
-            urlPlayer.prefetch(url: url)
+            // Only the nearest videos: they're far larger than audio.
+            if step > ReadAheadPolicy.videoCount, MediaPlayer.isVideoURL(url) { continue }
+            ahead.append(url)
         }
-        urlPlayer.retainPrefetch(keep)
+        urlPlayer.readAhead(ahead)
     }
 
     func updateCommandProfile() {
@@ -590,7 +620,7 @@ extension MediaPlayer: URLAudioPlayerDelegate {
         // Repeat-one loops the track; repeat-all on a one-track queue is the
         // same thing. `loopToStart` reloads, replays and re-arms the finish
         // handler (playItem no-ops on the current track, so it can't replay).
-        if repeatMode == .one || (repeatMode == .all && items.count == 1) {
+        if loopsCurrentTrack || repeatMode == .one || (repeatMode == .all && items.count == 1) {
             loopToStart()
             return
         }

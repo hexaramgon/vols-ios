@@ -51,6 +51,7 @@ struct MessagesScreen: View {
                     .animation(.easeOut(duration: 0.25), value: inboxStore.conversations.isEmpty)
             }
         }
+        .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await inboxStore.refreshConversations() }

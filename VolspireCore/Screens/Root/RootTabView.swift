@@ -34,6 +34,98 @@ class ConversationState {
     /// Set while Explore's full-screen search is open, so the tab bar and
     /// mini-player slide away instead of floating over it.
     var searchOpen = false
+
+    /// The tab bar is collapsed to the selected tab's icon (iOS 26
+    /// minimize-on-scroll; `FeatureFlags.minimizingTabBar`).
+    var tabBarMinimized = false
+    /// How the bar collapses / expands — the mini-player and anything docked
+    /// above the bar ride the same spring.
+    static let tabBarMotion: Animation = .spring(duration: 0.45, bounce: 0.18)
+    /// Where the scroll was when its direction last settled — a turn only
+    /// counts once it has run `minimizeTravel` from here.
+    @ObservationIgnored private var scrollAnchorY: CGFloat = 0
+    private static let minimizeTravel: CGFloat = 24
+    /// Within this of the top the bar is always full.
+    private static let topZone: CGFloat = 12
+
+    /// The active tab scrolled (offsets from the top of the content): down
+    /// past `minimizeTravel` collapses the bar, back up as far expands it.
+    func tabScrolled(from oldY: CGFloat, to newY: CGFloat) {
+        guard FeatureFlags.minimizingTabBar else { return }
+        if newY <= Self.topZone {
+            scrollAnchorY = newY
+            if tabBarMinimized { tabBarMinimized = false }
+            return
+        }
+        let moved = newY - scrollAnchorY
+        if tabBarMinimized {
+            // Further down keeps the anchor at the lowest point reached.
+            if moved > 0 { scrollAnchorY = newY }
+            if moved < -Self.minimizeTravel { tabBarMinimized = false; scrollAnchorY = newY }
+        } else {
+            if moved < 0 { scrollAnchorY = newY }
+            if moved > Self.minimizeTravel { tabBarMinimized = true; scrollAnchorY = newY }
+        }
+    }
+
+    /// The scroll moved for a reason other than scrolling: measure from here.
+    func rebaseTabScroll(at y: CGFloat) {
+        scrollAnchorY = y
+    }
+
+    /// Back to the full bar (tab switch, tap on the collapsed one).
+    func expandTabBar() {
+        if tabBarMinimized { tabBarMinimized = false }
+    }
+}
+
+extension View {
+    /// This scroll view drives the minimizing tab bar
+    /// (`FeatureFlags.minimizingTabBar`): scrolling down collapses it,
+    /// scrolling up brings it back. Put it on a screen's main vertical scroll
+    /// view — the ones that run under the tab bar.
+    func minimizesTabBarOnScroll() -> some View {
+        modifier(TabBarMinimizeOnScroll())
+    }
+}
+
+private struct ScrollSample: Equatable {
+    let y: CGFloat
+    let maxY: CGFloat
+}
+
+private struct TabBarMinimizeOnScroll: ViewModifier {
+    @Environment(ConversationState.self) private var chrome
+    /// Tabs stay mounted while hidden — only the shown one drives the bar.
+    @Environment(\.isActiveRootTab) private var isActiveTab
+    /// Only an actual scroll counts: a hidden page (another Explore section,
+    /// the screen under a pushed one) still changes geometry as its content
+    /// loads, and that mustn't fold the bar.
+    @State private var isScrolling = false
+
+    func body(content: Content) -> some View {
+        content
+        .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }
+        .onScrollGeometryChange(for: ScrollSample.self) { geo in
+            let maxY = max(0, geo.contentSize.height + geo.contentInsets.top + geo.contentInsets.bottom
+                - geo.containerSize.height)
+            // Clamped at the bottom: the rubber-band bounce past the end
+            // isn't a scroll up.
+            return ScrollSample(y: min(geo.contentOffset.y + geo.contentInsets.top, maxY), maxY: maxY)
+        } action: { old, new in
+            guard isActiveTab, isScrolling else { return }
+            // The scrollable range changed (content loaded, an inset moved —
+            // e.g. a dock that follows the bar): the offset shifts with it,
+            // which is no scroll. Counting it fed back — collapsing moved the
+            // listing's comment dock, the page's end moved up, the offset
+            // followed, and that "scroll up" opened the bar again.
+            guard old.maxY == new.maxY else {
+                chrome.rebaseTabScroll(at: new.y)
+                return
+            }
+            chrome.tabScrolled(from: old.y, to: new.y)
+        }
+    }
 }
 
 private struct IsActiveRootTabKey: EnvironmentKey {
@@ -66,6 +158,14 @@ struct RootTabView: View {
     @State private var visitedTabs: Set<TabBarItem> = [.home]
     /// Measured height of the custom tab bar (varies with Dynamic Type).
     @State private var tabBarHeight: CGFloat = 52
+    /// The finger's position in the tab row while dragging (nil = not).
+    @State private var lensX: CGFloat?
+    @State private var tabRowWidth: CGFloat = 0
+    /// Seconds the tab bar's selection pill takes to slide to a tapped tab.
+    private static let tabPillDuration: Double = 0.12
+    /// The selected tab's icon travels between its slot in the row and the
+    /// minimized bar's circle (one icon moving, not two crossfading).
+    @Namespace private var tabIconSpace
     @Environment(\.scenePhase) private var scenePhase
 
     // One router (nav stack) per content tab, owned here so navigation can be
@@ -116,15 +216,11 @@ struct RootTabView: View {
     }
 
     init() {
-        // The app chrome tone — `UIColor.vBar`, the themed UIKit mirror of
-        // `Color.vBar` (a plain dynamic UIColor: no SwiftUI Color→UIColor
-        // bridging on the boot path).
-        // (The bottom bar is now a custom SwiftUI view, so no UITabBar appearance here.)
-        let barColor = UIColor.vBar
-
+        // (The bottom bar is a custom SwiftUI view, so no UITabBar appearance here.)
+        // Default (not opaque) background: on iOS 26 that's no fill + the
+        // system scroll-edge effect, with bar items on Liquid Glass.
         let navBarAppearance = UINavigationBarAppearance()
-        navBarAppearance.configureWithOpaqueBackground()
-        navBarAppearance.backgroundColor = barColor
+        navBarAppearance.configureWithDefaultBackground()
         navBarAppearance.titleTextAttributes = [.font: UIFont(name: "Geist-SemiBold", size: 17) ?? .systemFont(ofSize: 17, weight: .semibold)]
         navBarAppearance.largeTitleTextAttributes = [.font: UIFont(name: "Geist-Bold", size: 34) ?? .systemFont(ofSize: 34, weight: .bold)]
         UINavigationBar.appearance().standardAppearance = navBarAppearance
@@ -299,6 +395,7 @@ struct RootTabView: View {
             }
         }
         .onChange(of: selectedTab) { _, _ in
+            conversationState.expandTabBar()
             Task { await dependencies.inboxStore.refreshUnread() }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -444,36 +541,69 @@ struct RootTabView: View {
     /// Every tab — Profile included, for now — uses its plain Lucide icon
     /// (Profile: the User glyph, not the avatar). The avatar crop above is kept
     /// (but not called) so it can come back.
-    private func tabIcon(for item: TabBarItem) -> some View {
-        item.image
+    /// Icon-only tabs: the outline glyph, filled in while selected.
+    private func tabIcon(for item: TabBarItem, active: Bool) -> some View {
+        (active ? item.selectedImage : item.image)
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .frame(width: IconSize.lg.rawValue, height: IconSize.lg.rawValue)
+            .frame(width: IconSize.xxl.rawValue, height: IconSize.xxl.rawValue)
     }
 
-    /// Custom bottom tab bar (replaces SwiftUI's TabView to avoid the system cross-dissolve).
+    /// Collapsed to the selected tab's icon (see `ConversationState.tabScrolled`).
+    private var minimized: Bool { FeatureFlags.minimizingTabBar && conversationState.tabBarMinimized }
+
+    /// Custom bottom tab bar (replaces SwiftUI's TabView to avoid the system
+    /// cross-dissolve), drawn as the iOS 26 floating Liquid Glass capsule:
+    /// content scrolls under it, and the selected tab sits on a sliding pill.
+    /// Minimized (scrolling down), the glass shrinks to a circle at the
+    /// leading edge holding the selected tab's icon — tap it for the full bar.
+    /// Same height either way, so nothing behind it re-lays out.
     private var customTabBar: some View {
+        // The full bar's width: the screen less the side insets.
+        let fullWidth = UIScreen.size.width - 32
+        return tabRow
+            .frame(width: fullWidth)
+            .allowsHitTesting(!minimized)
+            // The row sets the height; the collapsed button just fills the
+            // circle at its leading end. Its icon is an invisible marker: the
+            // row's own selected icon moves onto it (matchedGeometryEffect —
+            // one icon travelling, while the rest of the row fades).
+            .overlay(alignment: .leading) {
+                Button { conversationState.expandTabBar() } label: {
+                    tabLabelContent(for: selectedTab, active: true)
+                        .opacity(0)
+                        .matchedGeometryEffect(id: selectedTab, in: tabIconSpace,
+                                               properties: .position, isSource: minimized)
+                        .frame(width: minimizedDiameter)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(minimized)
+                .accessibilityHidden(!minimized)
+                .accessibilityHint("Shows all tabs")
+            }
+            .frame(width: minimized ? minimizedDiameter : fullWidth, alignment: .leading)
+        .clipShape(Capsule())
+        .glassEffect(.regular.interactive(), in: Capsule())
+        // The bar bulges a touch while it's being dragged — the liquid feel.
+        .scaleEffect(lensX == nil ? 1 : 1.04)
+        .animation(.spring(duration: 0.3, bounce: 0.35), value: lensX == nil)
+        .animation(ConversationState.tabBarMotion, value: minimized)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 2)
+    }
+
+    /// The collapsed bar: a circle as tall as the full bar.
+    private var minimizedDiameter: CGFloat { max(tabBarHeight - 2, 44) }
+
+    /// The full row of tabs on the selection pill.
+    private var tabRow: some View {
         HStack(spacing: 0) {
             ForEach(TabBarItem.allCases, id: \.self) { item in
-                Button {
-                    if item == .newPost {
-                        showNewPost = true
-                    } else if selectedTab == item {
-                        // Re-tapping the ACTIVE tab: first pops its nav stack
-                        // back to the tab's root (your place kept); a further
-                        // tap at the root scrolls it to the top.
-                        router(for: item).popToRoot()
-                    } else {
-                        // Arriving from another tab resumes this tab exactly
-                        // where it was left — same page, same scroll. Home used
-                        // to reset here too, which threw away the user's place
-                        // for a gesture that only means "go to Home".
-                        selectedTab = item
-                        visitedTabs.insert(item)
-                        AnalyticsService.shared?.log(.pageView, metadata: ["to": .string(analyticsName(item))])
-                    }
-                } label: {
+                Button { tapTab(item) } label: {
                     if item == .newPost {
                         newPostTabButton
                     } else {
@@ -481,19 +611,86 @@ struct RootTabView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                // Minimized: everything but the selected tab fades (that one
+                // moves to the circle — see `tabLabel`).
+                .opacity(minimized && item != selectedTab ? 0 : 1)
             }
         }
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .background {
-            Color.vBar
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.vSurface2.opacity(0.8))
-                        .frame(height: 0.5)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabRowWidth = $0 }
+        // ONE selection pill behind the row (Instagram-style): it glides to
+        // the selected tab, and while you press and slide along the bar it
+        // follows your finger; letting go snaps it onto the tab under it.
+        // Taps still go to the buttons (the drag starts after a few points).
+        .background { selectionPill.opacity(minimized ? 0 : 1) }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .local)
+                .onChanged { value in
+                    let x = min(max(value.location.x, 0), tabRowWidth)
+                    if lensX == nil {
+                        // Picks up from the selected tab and glides to the finger.
+                        withAnimation(.spring(duration: 0.25, bounce: 0.2)) { lensX = x }
+                    } else {
+                        lensX = x
+                    }
                 }
-                .ignoresSafeArea(edges: .bottom)
+                .onEnded { value in
+                    // Dropping on any tab picks it — New post included
+                    // (opens its sheet, same as a tap).
+                    tapTab(tabItem(at: value.location.x), fromDrag: true)
+                    withAnimation(.spring(duration: 0.35, bounce: 0.25)) { lensX = nil }
+                }
+        )
+        .padding(4)
+        // Only the selection pill / tint slide; tab content swaps instantly.
+        // `tabPillDuration` sets how fast the pill moves between tabs.
+        .animation(.smooth(duration: Self.tabPillDuration), value: selectedTab)
+    }
+
+    /// A tab tapped (or dropped on by the drag lens).
+    private func tapTab(_ item: TabBarItem, fromDrag: Bool = false) {
+        if item == .newPost {
+            showNewPost = true
+        } else if selectedTab == item {
+            // Re-tapping the ACTIVE tab: first pops its nav stack back to the
+            // tab's root (your place kept); a further tap at the root scrolls
+            // it to the top. (Dropping the lens back on it does nothing.)
+            if !fromDrag { router(for: item).popToRoot() }
+        } else {
+            // Arriving from another tab resumes this tab exactly where it was
+            // left — same page, same scroll.
+            selectedTab = item
+            visitedTabs.insert(item)
+            AnalyticsService.shared?.log(.pageView, metadata: ["to": .string(analyticsName(item))])
         }
+    }
+
+    /// The tab under `x` in the bar's row (all slots are equal width).
+    private func tabItem(at x: CGFloat) -> TabBarItem {
+        let all = TabBarItem.allCases
+        guard tabRowWidth > 0 else { return selectedTab }
+        let slot = tabRowWidth / CGFloat(all.count)
+        let i = min(max(Int(x / slot), 0), all.count - 1)
+        return all[i]
+    }
+
+    /// The selection pill: on the selected tab (gliding there on a switch),
+    /// or under the finger while dragging — a little darker and taller then,
+    /// like it's been picked up.
+    private var selectionPill: some View {
+        GeometryReader { geo in
+            let all = TabBarItem.allCases
+            let slot = geo.size.width / CGFloat(all.count)
+            let index = all.firstIndex(of: selectedTab) ?? 0
+            let restX = slot * (CGFloat(index) + 0.5)
+            // Centre stays inside the bar while dragging past its ends.
+            let x = lensX.map { min(max($0, slot / 2), geo.size.width - slot / 2) } ?? restX
+            let dragging = lensX != nil
+            Capsule()
+                .fill(Color.vText.opacity(dragging ? 0.16 : 0.1))
+                .frame(width: slot, height: geo.size.height + (dragging ? 6 : 0))
+                .position(x: x, y: geo.size.height / 2)
+        }
+        .allowsHitTesting(false)
     }
 
     /// The center New-post action — a 44×36 ink capsule with a "+". It
@@ -509,26 +706,39 @@ struct RootTabView: View {
     }
 
     private func tabLabel(for item: TabBarItem) -> some View {
-        VStack(spacing: 3) {
-            tabIcon(for: item)
-                // Unread dot on the Explore tab — DMs OR notifications; its
-                // header hosts both the Messages and bell buttons. (It sat on
-                // Workspace after those buttons moved out of Workspace's
-                // header, pointing at a tab with no way to the message.)
-                .overlay(alignment: .topTrailing) {
-                    if item == .home, dependencies.inboxStore.inboxHasUnread {
-                        Circle()
-                            .fill(Color.vUnread)
-                            .frame(width: 8, height: 8)
-                            .offset(x: 2, y: -2)
-                    }
+        // The pill (selectionPill) sits behind the row. Only the tab you're
+        // actually ON is lit (filled, full ink) — dragging the pill across
+        // the bar moves the pill, never the icons' colour.
+        return tabLabelContent(for: item, active: selectedTab == item)
+            // Minimized, the selected icon follows the circle's marker (see
+            // `customTabBar`); otherwise it holds its own slot.
+            .matchedGeometryEffect(id: item, in: tabIconSpace, properties: .position,
+                                   isSource: !(minimized && item == selectedTab))
+            .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .contentShape(Capsule())
+    }
+
+    /// A tab's icon (no title — the label stays for VoiceOver).
+    private func tabLabelContent(for item: TabBarItem, active: Bool) -> some View {
+        tabIcon(for: item, active: active)
+            // Unread dot on the Explore tab — DMs OR notifications; its
+            // header hosts both the Messages and bell buttons. (It sat on
+            // Workspace after those buttons moved out of Workspace's
+            // header, pointing at a tab with no way to the message.)
+            .overlay(alignment: .topTrailing) {
+                if item == .home, dependencies.inboxStore.inboxHasUnread {
+                    Circle()
+                        .fill(Color.vUnread)
+                        .frame(width: 8, height: 8)
+                        .offset(x: 2, y: -2)
                 }
-            Text(item.title)
-                .font(.appCaption2Medium)
-        }
-        .foregroundStyle(selectedTab == item ? Color.vText : Color.vText3)
-        .frame(maxWidth: .infinity)
-        .contentShape(.rect)
+            }
+            .padding(.vertical, 6)
+            .foregroundStyle(active ? Color.vText : Color.vText3)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(item.title)
+            .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
     }
 }
 

@@ -12,6 +12,7 @@
 
 import DesignSystem
 import MediaLibrary
+import SharedUtilities
 import SwiftUI
 
 @Observable @MainActor
@@ -34,7 +35,15 @@ final class PlayerStageModel {
     var fullScreenTitleDrop: CGFloat = 0
 
     func toggleFullScreen() {
+        // PERF-PROBE (temporary)
+        PerfProbe.shared.window(controlsMinimized ? "fullscreen OFF" : "fullscreen ON")
         withAnimation(.easeInOut(duration: 0.3)) { controlsMinimized.toggle() }
+        // PERF-PROBE (temporary)
+        let state = controlsMinimized ? "minimized" : "normal"
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(850))
+            PerfProbe.shared.census("rest \(state)")
+        }
     }
 
     /// The player is expanding: start with the controls showing. Reset here,
@@ -90,17 +99,44 @@ final class PlayerStageModel {
     /// The centre page's track.
     func feedAnchor(current: MediaID?) -> MediaID? { anchorOverride ?? current }
 
-    func dragFeed(_ translation: CGFloat, height: CGFloat) {
+    /// The live drag has no track to page to (a one-track queue, or nothing
+    /// that way): the stage only rubber-bands, so nothing should act as if a
+    /// page were coming (the info strip stays put).
+    private(set) var feedDragBlocked = false
+
+    func dragFeed(_ translation: CGFloat, height: CGFloat, controller: PlayerController) {
         guard !feedCommitting else { return }
         feedDragActive = true
         pageHeight = height
-        feedDragY = translation
+        let blocked = !canPage(toNext: translation < 0, controller: controller)
+        if feedDragBlocked != blocked { feedDragBlocked = blocked }
+        feedDragY = blocked ? Self.rubberBand(translation) : translation
+    }
+
+    /// A distinct track exists on that side of the centre page.
+    private func canPage(toNext: Bool, controller: PlayerController) -> Bool {
+        guard controller.commandProfile.isSwitchTrackEnabled,
+              let anchor = feedAnchor(current: controller.state.currentMediaID),
+              let target = controller.neighborID(of: anchor, toNext ? 1 : -1)
+        else { return false }
+        return target != anchor
+    }
+
+    /// iOS-style resistance with nowhere to go: follows the finger a little
+    /// at first, then tapers off toward `limit`.
+    private static func rubberBand(_ translation: CGFloat) -> CGFloat {
+        let limit: CGFloat = 60
+        let pulled = limit * (1 - exp(-abs(translation) / (limit * 2.5)))
+        return translation < 0 ? -pulled : pulled
     }
 
     /// Release: past ~18% of the screen (or a quick flick) the next page
     /// slides in and that track plays; otherwise it springs back.
-    func settleFeed(projected: CGFloat, height: CGFloat, controller: PlayerController) {
+    /// `velocity`: the finger's vertical speed at release (pt/s) — the slide
+    /// carries on from it instead of starting from a standstill.
+    func settleFeed(projected: CGFloat, height: CGFloat, velocity: CGFloat = 0, controller: PlayerController) {
         feedDragActive = false
+        feedDragBlocked = false
         guard !feedCommitting else { return }
         let toNext = projected < 0
         guard controller.commandProfile.isSwitchTrackEnabled, abs(projected) > height * 0.18,
@@ -115,8 +151,19 @@ final class PlayerStageModel {
         pageHeight = height
         overrideGeneration += 1
         let generation = overrideGeneration
-        withAnimation(.smooth(duration: 0.25), completionCriteria: .removed) {
-            feedDragY = toNext ? -height : height
+        // The slide picks up at the finger's speed and eases out from there.
+        // Started from rest (a plain spring), the pages slowed for a frame at
+        // release and then lurched forward — the hitch in a fast flick.
+        let end = toNext ? -height : height
+        let distance = end - feedDragY
+        // Spring velocity is per unit of the distance still to travel; only a
+        // flick TOWARDS the target counts, and a wild one is capped.
+        let relative = distance != 0 ? min(max(velocity / distance, 0), 12) : 0
+        withAnimation(
+            .interpolatingSpring(duration: 0.3, bounce: 0, initialVelocity: Double(relative)),
+            completionCriteria: .removed
+        ) {
+            feedDragY = end
         } completion: { [weak self] in
             self?.land(on: target, generation: generation, controller: controller)
         }
@@ -150,6 +197,7 @@ final class PlayerStageModel {
     /// something else mid-way): put the pages back.
     func cancelFeedDrag() {
         feedDragActive = false
+        feedDragBlocked = false
         guard !feedCommitting, feedDragY != 0 else { return }
         withAnimation(.smooth(duration: 0.3)) { feedDragY = 0 }
     }

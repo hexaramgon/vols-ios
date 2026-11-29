@@ -2,8 +2,9 @@
 //  ProfileHero.swift
 //  Volspire
 //
-//  The immersive hero: dominant-colour wash + banner + grain/vignette behind
-//  the avatar, name, bio, stats and action buttons.
+//  The profile hero: a colour band (banner or username mesh) fading into the
+//  page, with the avatar across its edge and the name, bio, stats and action
+//  buttons on the page itself — themed with the app, no scrims or shadows.
 //
 
 import DesignSystem
@@ -18,8 +19,6 @@ struct ProfileHeroView: View {
     let userId: String
     let onEditProfile: () -> Void
     let onShareProfile: () -> Void
-    /// Report / block / remove collaborator (other people's profiles only).
-    var onMoreOptions: () -> Void = {}
 
     /// Avatar zoom is driven by `ProfileScreen`: the hero hides the avatar
     /// while the zoom is up, and hands its on-screen frame over at TAP time so
@@ -39,237 +38,224 @@ struct ProfileHeroView: View {
         var rect: CGRect = .zero
     }
 
-    /// The hero always wears its dark look (banner + colour wash, white type
-    /// with shadows) down through the stats — in light mode too. The Artist
-    /// Dashboard card, the action buttons and the page after theme with the
-    /// app; a short fade hands the dark wash over to the page colour.
-    private var isLight: Bool { false }
-    /// The app's real scheme (the hero itself is pinned dark) — the no-photo
-    /// avatar follows it, so it reads as light or dark like the rest of the app.
-    @Environment(\.colorScheme) private var appScheme
+
+    /// Where the hero's content starts below the status bar — clears the nav
+    /// row and lets the avatar sit across the band's fade.
+    static let contentTop: CGFloat = 56
+    /// A cover photo's height below the status bar: a strip behind the top
+    /// of the hero, fading out across the avatar / name. The content sits at
+    /// `contentTop` either way, so a cover never moves the layout (the
+    /// loading skeleton can't know whether there'll be one).
+    static let coverHeight: CGFloat = 112
+    /// How far the cover extends above the screen's top edge (see `hero`).
+    static let coverOverhang: CGFloat = 400
+    /// The name's type: 28pt semibold.
+    static let nameFont = Font.geist(28, weight: .semibold)
+    static let avatarSize: CGFloat = 96
+    /// The action row's height (Follow / Collab / Share, Edit / Share /
+    /// Settings) — a touch under the 40pt hero buttons elsewhere.
+    static let buttonHeight: CGFloat = 37
+    /// The action row's label type: 13pt semibold (a point under the 14pt
+    /// hero buttons elsewhere).
+    static let buttonFont = Font.geist(13, weight: .semibold)
 
     var body: some View {
         hero
     }
 
     private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            // Decorative backdrop only — the pull-down stretch lives HERE, so
+        ZStack(alignment: .topLeading) {
+            // Decorative band only — the pull-down stretch lives HERE, so
             // per-frame geometry reads re-render gradients + one image, never
             // the interactive content below (whose tap targets never move).
             GeometryReader { geo in
                 let stretch = max(0, geo.frame(in: .scrollView).minY)
-                background(height: geo.size.height + stretch)
-                    .offset(y: -stretch)
+                // No colour wash (dropped 2026-11-21 now covers are back):
+                // the hero sits on the plain page; a cover, when there is
+                // one, is the only art.
+                if bannerURL != nil {
+                    // The cover also runs `coverOverhang` up past the top of
+                    // the screen (off-screen at rest). The stretch above
+                    // tracks the pull, but not the refresh spinner's hold —
+                    // which left a strip of bare page over the cover for a
+                    // second on refresh. With the overhang, any pull or hold
+                    // just reveals more photo.
+                    let visible = ViewConst.safeAreaInsets.top + Self.coverHeight + stretch
+                    band(width: geo.size.width, height: visible + Self.coverOverhang, fadeFrom: visible)
+                        .offset(y: -stretch - Self.coverOverhang)
+                }
             }
-            .alwaysDark()
             .allowsHitTesting(false)
 
             content
                 .padding(.horizontal, ViewConst.screenPaddings)
                 .padding(.bottom, 16)
-                // Always clear the status bar + nav bar row: on short phones
-                // the hero grows to fit instead of pushing the avatar up
-                // under them.
-                .padding(.top, ViewConst.safeAreaInsets.top + 44 + 8)
+                .padding(.top, ViewConst.safeAreaInsets.top + Self.contentTop)
         }
-        // Pin to the screen width (the hero is always full-bleed) so the width
-        // can't resolve/animate while clipped — that reveals the banner sideways.
-        // Height is just the content's (bars + avatar … buttons) — it no
-        // longer scales with the screen, so a tall phone doesn't get a taller,
-        // emptier header than a small one.
-        .frame(width: UIScreen.size.width)
+        // Pin to the scroll view's width (the hero is always full-bleed) so the
+        // width can't resolve/animate while clipped — that reveals the band
+        // sideways. (Not `UIScreen` width: where the window is narrower than
+        // the screen, that pushed the whole hero off the left edge.)
+        .containerRelativeFrame(.horizontal)
+        .background(Color.vBase)
     }
 }
 
-// MARK: - Background
+// MARK: - Band
 
 private extension ProfileHeroView {
-    /// Banner-derived colours carried all the way down (no fade to black):
-    /// the hero hands over to the page in the Dashboard gap instead, so it
-    /// never turns into a black band in light mode.
-    var washColors: [Color] {
-        let album = Array(viewModel.heroColors.prefix(2))
-        return album.isEmpty ? [Color.vSurface2, Color.vSurface2] : album
+    /// The banner band (when banners are on), fading into the page colour
+    /// toward its lower edge. No scrims, grain or text shadows — the name and
+    /// stats sit on the page itself. Without a banner the hero is the plain page.
+    func band(width: CGFloat, height: CGFloat, fadeFrom visible: CGFloat) -> some View {
+        ZStack(alignment: .bottom) {
+            if let banner = bannerURL {
+                // Far overhang (rarely seen): the photo, blurred.
+                coverImage(banner)
+                    .frame(width: width, height: height)
+                    .blur(radius: 24, opaque: true)
+                    .clipped()
+                VStack(spacing: 0) {
+                    // Directly above the cover: the cover MIRRORED, so its
+                    // top edge continues seamlessly upward. The refresh
+                    // spinner drops the page a few frames before the stretch
+                    // catches up; that moment used to show a flat blurred
+                    // band (and before that, bare page).
+                    coverImage(banner)
+                        .frame(width: width, height: visible)
+                        .clipped()
+                        .scaleEffect(x: 1, y: -1)
+                    // The cover itself, at its visible size (so the overhang
+                    // never zooms it).
+                    coverImage(banner)
+                        .frame(width: width, height: visible)
+                        .clipped()
+                }
+            }
+        }
+        .frame(width: width, height: height)
+        .clipped()
+        // No implicit animation on the geometry; the load fade is outside it.
+        .transaction { $0.animation = nil }
+        .opacity(bannerLoaded ? 1 : 0)
+        // Melt into the page: solid down to 45% of the visible cover, gone
+        // by its bottom (the overhang above is all solid).
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 1 - (visible * 0.55) / height),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+        }
     }
 
-    func background(height: CGFloat) -> some View {
-        ZStack {
-            Color.vBase
-            LinearGradient(colors: washColors, startPoint: .top, endPoint: .bottom)
-                .animation(.easeInOut(duration: 0.6), value: viewModel.heroColors)
-            if isLight {
-                // Pale the colour wash toward the page so ink text reads.
-                Color.vBase.opacity(0.7)
+    func coverImage(_ banner: URL) -> some View {
+        KFImage(banner)
+            // A FIXED decode size: sized to the live (stretching) height,
+            // every overscroll frame re-processed the image — the flash.
+            // Cached covers render on the first frame.
+            .downsampled(to: UIScreen.size.width * 1.2, fade: 0)
+            .loadDiskFileSynchronously()
+            // Fade in only when actually downloaded; instant from cache.
+            .onSuccess { result in
+                if result.cacheType == .none {
+                    withAnimation(.easeOut(duration: 0.35)) { bannerLoaded = true }
+                } else {
+                    bannerLoaded = true
+                }
             }
-
-            if bannerURL == nil, !viewModel.username.isEmpty {
-                // No banner: the username's mesh (same spec as cover-less
-                // playlists / folders), melting into the wash like a banner.
-                let mesh = PlaylistCoverFallback.mesh(for: viewModel.username)
-                // Fills the whole hero — the page fade below takes it out.
-                MeshGradient(width: 3, height: 3, points: mesh.points, colors: mesh.colors)
-                    .frame(width: UIScreen.size.width, height: height)
-                    .transition(.opacity)
-            }
-
-            if let banner = bannerURL {
-                KFImage(banner)
-                    // The hero is TALL (≈screen width × 0.82 of the hero), so a
-                    // 16:9 banner aspect-fills by height: its width must reach
-                    // that height × 16/9 (~2000px on an iPhone). Decoding to a
-                    // 450pt box shrank it below that and the fill blew it back
-                    // up — the blur. Decode to the screen height instead.
-                    .downsampled(to: UIScreen.size.height, fade: 0)
-                    // Plain opacity fade in its fixed frame — instant if cached,
-                    // a clean fade if downloaded, and it never scales/stretches.
-                    .onSuccess { result in
-                        if result.cacheType == .none {
-                            withAnimation(.easeOut(duration: 0.35)) { bannerLoaded = true }
-                        } else {
-                            bannerLoaded = true
-                        }
-                    }
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: UIScreen.size.width, height: height * 0.82)
-                    .clipped()
-                    // Kill ALL implicit animation on the image's geometry (frame
-                    // width/height + Kingfisher's own layout) — that's the "expand".
-                    // The opacity fade below is applied OUTSIDE this, so it survives.
-                    .transaction { $0.animation = nil }
-                    .opacity(bannerLoaded ? 1 : 0)
-                    // Melt the banner into the colour wash toward its lower edge.
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white, location: 0),
-                                .init(color: .white, location: 0.6),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    )
-                    .frame(maxHeight: .infinity, alignment: .top)
-            }
-
-            // A shade behind the name / stats so the white type reads — a tint,
-            // not a fade to black; the page colour takes over below. A photo
-            // banner can be bright anywhere, so it gets a dark overlay across
-            // the whole banner too, deepening toward the text.
-            if bannerURL != nil {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.25), location: 0),
-                        .init(color: .black.opacity(0.35), location: 0.5),
-                        .init(color: .black.opacity(0.55), location: 1),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .opacity(bannerLoaded ? 1 : 0)
-            } else {
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.35)],
-                    startPoint: .center, endPoint: .bottom
-                )
-            }
-
-            // No top scrim: the banner / mesh runs clean to the top edge
-            // (a black band read as the art merging into black).
-
-            if !isLight { GrainOverlay() }
-        }
-        .frame(width: UIScreen.size.width, height: height)
-        .clipped()
+            .resizable()
+            .aspectRatio(contentMode: .fill)
     }
 }
 
 // MARK: - Content
 
 private extension ProfileHeroView {
+    /// Top to bottom: who (avatar · name · stats), what you can do
+    /// (actions), what they're about (roles + bio), then — on your own
+    /// profile — the way into your numbers (Artist Dashboard).
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            darkContent.alwaysDark()
-            lightContent.padding(.top, Self.lightGap)
-        }
-    }
-
-    /// Gap between the stats and the Dashboard / buttons.
-    static let lightGap: CGFloat = 60
-    /// How far the fade runs on past the gap, behind the light content —
-    /// kept small: a half-faded wash behind the Dashboard card muddied it.
-    static let fadeOverlap: CGFloat = 8
-
-    /// Dashboard card + action buttons, in the page's own theme: the page
-    /// colour rises behind them (full width, down to the hero's bottom),
-    /// fading in across the gap above.
-    var lightContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if isOwnProfile { ProfileDashboardCard() }
+            identity
             actions
-        }
-        .background(alignment: .top) {
-            VStack(spacing: 0) {
-                // A long, eased fade (not a straight ramp) through the whole
-                // gap, so the dark wash melts into the page instead of
-                // stopping at a line.
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.vBase.opacity(0), location: 0),
-                        .init(color: Color.vBase.opacity(0.12), location: 0.2),
-                        .init(color: Color.vBase.opacity(0.4), location: 0.45),
-                        .init(color: Color.vBase.opacity(0.75), location: 0.7),
-                        .init(color: Color.vBase.opacity(0.94), location: 0.88),
-                        .init(color: Color.vBase, location: 1),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: Self.lightGap + Self.fadeOverlap)
-                Color.vBase
+                .padding(.top, 20)
+            if hasAbout {
+                about
+                    .padding(.top, 18)
             }
-            .padding(.top, -Self.lightGap)
-            .padding(.horizontal, -ViewConst.screenPaddings)
-            .padding(.bottom, -16)
-            .allowsHitTesting(false)
+            if isOwnProfile {
+                ProfileDashboardCard()
+                    .padding(.top, 18)
+            }
         }
     }
 
-    /// Everything down to the Dashboard card — always on the dark wash.
-    var darkContent: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            HStack(alignment: .bottom, spacing: 16) {
-                avatar
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(viewModel.username.isEmpty ? "—" : viewModel.username)
-                        .font(.appTitleHero)
-                        .foregroundStyle(Color.vText)
-                        // One line, never "…", as big as it can be: full size
-                        // when it fits the whole width to the right edge;
-                        // otherwise tighten the letters first, then shrink
-                        // only as much as that name needs.
-                        .lineLimit(1)
-                        .allowsTightening(true)
-                        .minimumScaleFactor(0.3)
-                        // Its full height, always: without this the row
-                        // offered less height and the scale factor shrank the
-                        // name to fit THAT (blaccmass drew 54pt wide).
-                        .fixedSize(horizontal: false, vertical: true)
-                        .heroTextShadow(isLight ? 0 : 1)
-                    metaLine
-                }
-                // The name column takes ALL the width right of the avatar
-                // (a trailing Spacer used to split it, cutting names short).
-                .frame(maxWidth: .infinity, alignment: .leading)
+    /// Avatar beside the name with the stats under it — the name + stats
+    /// block centred on the avatar's middle.
+    var identity: some View {
+        HStack(alignment: .center, spacing: 16) {
+            avatar
+            VStack(alignment: .leading, spacing: 8) {
+                Text(viewModel.username.isEmpty ? "—" : viewModel.username)
+                    .font(Self.nameFont)
+                    .foregroundStyle(Color.vText)
+                    // One line, never "…", as big as it can be: tighten the
+                    // letters first, then shrink only as much as needed.
+                    .lineLimit(1)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.3)
+                    // Its full height, always (else the scale factor shrank
+                    // the name to fit a shorter row).
+                    .fixedSize(horizontal: false, vertical: true)
+                stats
             }
+            // The name column takes ALL the width right of the avatar.
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
+    /// Quiet grey chips (the control fill) — location and role tags.
+    func chip(_ text: String, icon: LucideIcon.Name? = nil) -> some View {
+        HStack(spacing: 4) {
+            if let icon { LucideIcon(icon, .xs) }
+            Text(text).lineLimit(1)
+        }
+        .font(.appCaption2Medium)
+        .foregroundStyle(Color.vTextRow)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(Color.vControl, in: Capsule())
+    }
+
+    var hasAbout: Bool { hasChips || !viewModel.bio.isEmpty }
+    var hasChips: Bool { !viewModel.location.isEmpty || !viewModel.tags.isEmpty }
+
+    /// Location + role tags as ink chips (like Follow), then the bio (3 lines, "See more" when it
+    /// runs longer — bios cap at 300).
+    var about: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if hasChips {
+                // Location first (with its pin), then the role tags —
+                // wrapping onto a second line if they don't fit.
+                ChipFlowLayout(spacing: 6, lineSpacing: 6) {
+                    if !viewModel.location.isEmpty {
+                        chip(viewModel.location, icon: .mapPin)
+                            .accessibilityLabel("Location: \(viewModel.location)")
+                    }
+                    ForEach(viewModel.tags.prefix(ProfileRoles.max), id: \.self) { tag in
+                        chip(tag)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             if !viewModel.bio.isEmpty {
-                // 3 lines, "See more" when it runs longer (bios cap at 300).
                 ExpandableText(viewModel.bio, lineLimit: 3, font: .appSubheadline,
                                textColor: .vText, moreColor: .vText2)
-                    .heroTextShadow(isLight ? 0 : 1)
             }
-
-            stats
         }
     }
 
@@ -278,28 +264,20 @@ private extension ProfileHeroView {
             if let url = viewModel.profileImageURL {
                 KFImage(url)
                     // A photo EXISTS here, it just hasn't arrived — shimmer a
-                    // neutral circle while it loads. The initial letter is
-                    // reserved for accounts we KNOW have no photo (else
-                    // branch); flashing it mid-fetch read as wrong data.
+                    // neutral circle while it loads (the initial letter is
+                    // reserved for accounts we KNOW have no photo).
                     .placeholder { loadingPlaceholder }
-                    // Disk-cached avatars render on the FIRST frame instead of
-                    // flashing the placeholder for an async cache lookup —
-                    // only true network loads shimmer at all.
+                    // Disk-cached avatars render on the FIRST frame.
                     .loadDiskFileSynchronously()
-                    .downsampled(to: 84, fade: 0)
+                    .downsampled(to: Self.avatarSize, fade: 0)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {
-                // No photo on the account (confirmed by the loaded profile) —
-                // the initial letter is the real state, not a guess. In the
-                // app's own light / dark scheme, not the hero's pinned dark.
                 avatarPlaceholder
-                    .environment(\.colorScheme, appScheme)
             }
         }
-        .frame(width: 84, height: 84)
+        .frame(width: Self.avatarSize, height: Self.avatarSize)
         .clipShape(Circle())
-        .shadow(color: .black.opacity(isLight ? 0.12 : 0.5), radius: 14, y: 6)
         // Hidden while the zoomed copy is on screen, so only one avatar shows.
         .opacity(avatarHidden ? 0 : 1)
         .contentShape(Circle())
@@ -310,14 +288,11 @@ private extension ProfileHeroView {
         // Writes land in a plain class — deliberately NOT observed state; the
         // frame changes every scroll frame and must not invalidate any view.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { avatarFrameBox.rect = $0 }
-        // No animation may reach the avatar from ANY source — Kingfisher's
-        // internal swap, the entrance cascade, or the hero-colour wash. The
+        // No animation may reach the avatar from ANY source — the
         // placeholder→image change is always a hard cut.
         .transaction { $0.animation = nil }
     }
 
-    /// Gradient + initial letter — shown while the avatar loads and for
-    /// profiles without a photo.
     /// Neutral shimmering circle for a photo that exists but is still
     /// downloading — never the initial letter (that's a claim, not a wait).
     private var loadingPlaceholder: some View {
@@ -325,6 +300,7 @@ private extension ProfileHeroView {
             .shimmering()
     }
 
+    /// Gradient + initial letter, for profiles without a photo.
     private var avatarPlaceholder: some View {
         ZStack {
             LinearGradient(colors: [Color.vSurface2, .vBase], startPoint: .top, endPoint: .bottom)
@@ -334,51 +310,56 @@ private extension ProfileHeroView {
         }
     }
 
+    /// Compact stats under the name: each a bold number with its label
+    /// underneath, left-aligned and packed left. In the column beside the
+    /// avatar, big counts shorten "Monthly listeners" and tighten the gaps.
     var stats: some View {
-        HStack(spacing: 20) {
-            stat(icon: .music, value: viewModel.trackCount, label: "Tracks")
-            statDivider
-            stat(icon: .users, value: viewModel.followersCount, label: "Followers")
-            statDivider
-            stat(icon: .radio, value: viewModel.monthlyListenersCount, label: "Monthly")
-            Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+            statsRow(monthlyLabel: "Monthly listeners", spacing: 20)
+            statsRow(monthlyLabel: "Monthly", spacing: 20)
+            statsRow(monthlyLabel: "Monthly", spacing: 12)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    func statsRow(monthlyLabel: String, spacing: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: spacing) {
+            stat(value: viewModel.trackCount, label: "Tracks")
+            followersStat
+            stat(value: viewModel.monthlyListenersCount, label: monthlyLabel)
         }
     }
 
-    func stat(icon: LucideIcon.Name, value: Int, label: String) -> some View {
-        HStack(spacing: 8) {
-            LucideIcon(icon, .md).foregroundStyle(Color.vText3)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(value.compactCount)
-                    .font(.appHeadlineBold)
-                    .foregroundStyle(Color.vText)
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: value)
-                Text(label)
-                    .font(.appCaptionCompactMedium)
-                    .foregroundStyle(Color.vText3)
+    /// Your own Followers opens your Network (followers / following).
+    @ViewBuilder
+    var followersStat: some View {
+        if isOwnProfile {
+            Button { router.navigateToNetwork() } label: {
+                stat(value: viewModel.followersCount, label: "Followers")
+                    .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens your network")
+        } else {
+            stat(value: viewModel.followersCount, label: "Followers")
         }
     }
 
-    /// A light hairline — it sits on the always-dark wash, where the
-    /// theme divider all but disappeared.
-    var statDivider: some View {
-        Rectangle().fill(Color.white.opacity(0.18)).frame(width: 1, height: 28)
-    }
-
-    /// The line under the name: the artist's location. Without one, its
-    /// height is still kept, so the name sits at the same height on every
-    /// profile — and where the loading skeleton drew it (no jump on reveal).
-    var metaLine: some View {
-        HStack(spacing: 5) {
-            LucideIcon(.mapPin, .xs)
-            Text(viewModel.location.isEmpty ? " " : viewModel.location).font(.appFootnote).lineLimit(1)
+    func stat(value: Int, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value.compactCount)
+                .font(.geist(16, weight: .semibold))
+                .foregroundStyle(Color.vText)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(.snappy, value: value)
+            Text(label)
+                .font(.geist(12))
+                .foregroundStyle(Color.vText3)
         }
-        .foregroundStyle(Color.vText)
-        .heroTextShadow(isLight ? 0 : 1)
-        .opacity(viewModel.location.isEmpty ? 0 : 1)
-        .accessibilityHidden(viewModel.location.isEmpty)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -396,7 +377,7 @@ private struct StaticButtonStyle: ButtonStyle {
 
 /// Folder-sized (40pt) buttons. Own profile: one lead Edit profile, then round Share /
 /// Settings. Someone else's: Follow + Collab sharing the width evenly, then a
-/// round "…" (Share / Remove collaborator / Report / Block).
+/// round Share (Remove collaborator / Report / Block are in the nav bar's "…").
 private extension ProfileHeroView {
     var actions: some View {
         HStack(spacing: 8) {
@@ -405,18 +386,16 @@ private extension ProfileHeroView {
                 iconButton(.share2, "Share profile", action: onShareProfile)
                 iconButton(.settings, "Settings") { router.navigateToSettings() }
             } else {
-                // Follow + Collab split the width evenly; Share lives in "…".
+                // Follow + Collab split the width evenly, then Share.
+                // (Report / Block live in the nav bar's "…".)
                 followButton
                 collabButton
-                iconButton(.ellipsis, "More options", action: onMoreOptions)
+                iconButton(.share2, "Share profile", action: onShareProfile)
             }
         }
-        .padding(.top, 2)
     }
 
-    /// Folder's hero buttons (`HeroCapsuleButton`): 40pt, 16pt glyph, 14pt
-    /// semibold, 8pt icon gap.
-    static var buttonHeight: CGFloat { CapsuleButtonLabel.heroHeight }
+    /// 16pt glyph, 13pt semibold (`buttonFont`), 8pt icon gap. (Height: `buttonHeight`.)
     static var leadIconSize: IconSize { .md }
     static var iconButtonIconSize: IconSize { .lg }
 
@@ -424,7 +403,7 @@ private extension ProfileHeroView {
     func leadButton(_ icon: LucideIcon.Name, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             CapsuleButtonLabel(icon: icon, title: title, expands: true, iconSize: Self.leadIconSize,
-                               height: Self.buttonHeight, font: .appSubheadlineSemibold, spacing: 8)
+                               height: Self.buttonHeight, font: Self.buttonFont, spacing: 8)
         }
         .buttonStyle(StaticButtonStyle())
     }
@@ -442,7 +421,7 @@ private extension ProfileHeroView {
     func collabPill(_ icon: LucideIcon.Name, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             CapsuleButtonLabel(icon: icon, title: title, style: .secondary, expands: true, iconSize: Self.leadIconSize,
-                               height: Self.buttonHeight, font: .appSubheadlineSemibold, spacing: 8)
+                               height: Self.buttonHeight, font: Self.buttonFont, spacing: 8)
         }
         .buttonStyle(StaticButtonStyle())
     }
@@ -469,7 +448,7 @@ private extension ProfileHeroView {
         } label: {
             HStack(spacing: 8) {
                 LucideIcon(viewModel.isFollowing ? .userCheck : .userPlus, Self.leadIconSize)
-                Text(viewModel.isFollowing ? "Following" : "Follow").font(.appSubheadlineSemibold)
+                Text(viewModel.isFollowing ? "Following" : "Follow").font(Self.buttonFont)
             }
             // Following = the grey control fill with the same label colour as
             // the Message / Collab pills beside it (CapsuleButtonLabel
@@ -521,7 +500,7 @@ private extension ProfileHeroView {
 
 
 private extension ProfileHeroView {
-    /// The banner to show — none while banners are parked
-    /// (`FeatureFlags.profileBanners`), so the hero shows the username mesh.
+    /// The cover photo to show — none while banners are parked
+    /// (`FeatureFlags.profileBanners`), so the hero is the plain page.
     var bannerURL: URL? { FeatureFlags.profileBanners ? viewModel.bannerImageURL : nil }
 }

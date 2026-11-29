@@ -19,13 +19,15 @@ struct DashboardLinkCard<Accessory: View>: View {
     /// The app's accent tile (Listing / Pack Analytics). The profile's Artist
     /// Dashboard keeps the grey tile.
     var accentTile = false
+    /// The tile's glyph (Followers & collaborators uses `.users`).
+    var icon: LucideIcon.Name = .chartLine
     let action: () -> Void
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                LucideIcon(.chartLine, .md)
+                LucideIcon(icon, .md)
                     .foregroundStyle(accentTile ? Color.vOnColor : Color.vText)
                     .frame(width: 34, height: 34)
                     .background(accentTile ? Color.vAccent : Color.vControlActive,
@@ -33,7 +35,7 @@ struct DashboardLinkCard<Accessory: View>: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.appSubheadlineSemibold)
+                        .font(.appFootnoteSemibold)
                         .foregroundStyle(Color.vText)
                     Text(subtitle)
                         .font(.appCaptionCompact)
@@ -53,8 +55,9 @@ struct DashboardLinkCard<Accessory: View>: View {
 }
 
 extension DashboardLinkCard where Accessory == EmptyView {
-    init(title: String, subtitle: String, accentTile: Bool = false, action: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, accentTile: accentTile, action: action) { EmptyView() }
+    init(title: String, subtitle: String, accentTile: Bool = false,
+         icon: LucideIcon.Name = .chartLine, action: @escaping () -> Void) {
+        self.init(title: title, subtitle: subtitle, accentTile: accentTile, icon: icon, action: action) { EmptyView() }
     }
 }
 

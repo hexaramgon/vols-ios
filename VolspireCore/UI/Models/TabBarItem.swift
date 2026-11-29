@@ -35,4 +35,15 @@ extension TabBarItem {
         case .profile: Image(lucide: .user)
         }
     }
+
+    /// The filled glyph shown while the tab is selected.
+    var selectedImage: Image {
+        switch self {
+        case .home: Image(lucide: .houseFill)
+        case .library: Image(lucide: .libraryFill)
+        case .newPost: Image(lucide: .circlePlus)
+        case .workspace: Image(lucide: .folderFill)
+        case .profile: Image(lucide: .userFill)
+        }
+    }
 }

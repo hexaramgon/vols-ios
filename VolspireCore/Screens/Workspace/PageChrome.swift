@@ -42,13 +42,32 @@ private struct BackTitleBand<Trailing: View>: ViewModifier {
 
     static var bandHeight: CGFloat { ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if overlaysContent {
+            // Full-bleed hero: the page runs up under a see-through band.
+            tracked(content)
+                .ignoresSafeArea(edges: .top)
+                .background(Color.vBase.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .overlay(alignment: .top) { band }
+                .enableSwipeBack()
+        } else {
+            // Standard page: the band's controls ride in a real
+            // `safeAreaBar`, so content sits below them and scrolls under
+            // with the system iOS 26 scroll-edge effect.
+            tracked(content)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .safeAreaBar(edge: .top, spacing: 0) { controls }
+                .background(Color.vBase.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .enableSwipeBack()
+        }
+    }
+
+    /// Scroll tracking for the hero canvas fade and the title reveal.
+    private func tracked(_ content: Content) -> some View {
         content
-            .ignoresSafeArea(edges: .top)
-            .background(Color.vBase.ignoresSafeArea())
-            // Clear the fixed band with the scroll content (unless the page
-            // is meant to run up under it).
-            .contentMargins(.top, overlaysContent ? 0 : Self.bandHeight, for: .scrollContent)
             .onScrollGeometryChange(for: Double.self) { geometry in
                 // Fade in over the first ~80pt of scroll.
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
@@ -63,69 +82,63 @@ private struct BackTitleBand<Trailing: View>: ViewModifier {
             } action: { _, opacity in
                 titleOpacity = opacity
             }
-            .toolbar(.hidden, for: .navigationBar)
-            .overlay(alignment: .top) { band }
-            .enableSwipeBack()
     }
 
+    /// The hero band: edge blur (fades in on scroll) behind the controls.
     private var band: some View {
         ZStack(alignment: .bottom) {
-            // Translucent canvas over a blur — kept mounted (materials fade,
-            // never unmount).
-            Group {
-                Rectangle().fill(.ultraThinMaterial)
-                Color.vBase.opacity(0.7)
-                Rectangle().fill(Color.vDivider).frame(height: 1)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-            }
-            .opacity(overlaysContent ? canvasOpacity : 1)
+            // iOS 26 soft scroll-edge blur — kept mounted (materials fade,
+            // never unmount); the system effect can't reach under an overlay.
+            ScrollEdgeBackdrop()
+                .opacity(canvasOpacity)
+            controls
+        }
+        .frame(height: Self.bandHeight)
+        .ignoresSafeArea(edges: .top)
+    }
 
+    /// The band's control row: glass back button, centred title, trailing
+    /// glass buttons.
+    private var controls: some View {
+        GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                // The app's standard back button (same glyph, size and ink as
-                // the Settings bar) — icon only; `label` names it for VoiceOver.
-                Button { (onBack ?? { dismiss() })() } label: {
-                    LucideIcon(.chevronLeft, size: ViewConst.backIconSize)
-                        .foregroundStyle(Color.vText)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, 4 - ViewConst.screenPaddings)
-                .accessibilityLabel("Back to \(label)")
+                // The app's standard back button, as a glass circle —
+                // icon only; `label` names it for VoiceOver.
+                GlassBackButton { (onBack ?? { dismiss() })() }
+                    .accessibilityLabel("Back to \(label)")
 
                 Spacer(minLength: 0)
 
                 trailing
-            }
-            .padding(.horizontal, ViewConst.screenPaddings)
-            .frame(height: ViewConst.headerBandHeight)
-            // Centred on the screen; the inset keeps it clear of the back
-            // button and up to three trailing icons (truncates before them).
-            .overlay {
-                if let title {
-                    VStack(spacing: 1) {
-                        Text(title)
-                            .font(subtitle == nil ? .appHeadline : .appCalloutSemibold)
-                            .foregroundStyle(Color.vText)
-                            .lineLimit(1)
-                        if let subtitle {
-                            Text(subtitle)
-                                .font(.appCaption)
-                                .foregroundStyle(Color.vText3)
-                                .lineLimit(1)
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 112)
-                    .opacity(titleRevealAt == nil ? 1 : titleOpacity)
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
-                }
+                    .environment(\.inGlassBar, true)
             }
         }
-        .frame(height: Self.bandHeight)
-        .ignoresSafeArea(edges: .top)
+        .padding(.horizontal, 16)
+        .frame(height: ViewConst.headerBandHeight)
+        // Centred on the screen; the inset keeps it clear of the back
+        // button and up to three trailing icons (truncates before them).
+        .overlay {
+            if let title {
+                VStack(spacing: 1) {
+                    Text(title)
+                        .font(subtitle == nil ? .appHeadline : .appCalloutSemibold)
+                        .foregroundStyle(Color.vText)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.appCaption)
+                            .foregroundStyle(Color.vText3)
+                            .lineLimit(1)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 112)
+                .opacity(titleRevealAt == nil ? 1 : titleOpacity)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+        }
     }
 }
 

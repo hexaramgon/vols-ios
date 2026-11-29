@@ -1,0 +1,213 @@
+[   0.221] LAUNCH iPhone iOS 27.2.1 maxFPS=60 thermal=0 lowPower=false cpus=6
+[   4.590] ‼︎ HITCH 1271.8ms (frame 16.6ms, ~75 dropped)
+[   4.991] ‼︎ HITCH 410.7ms (frame 16.6ms, ~24 dropped)
+[   5.031] ‼︎ HITCH 39.6ms (frame 16.6ms, ~1 dropped)
+[   5.123] ‼︎ HITCH 39.6ms (frame 16.6ms, ~1 dropped)
+[   5.144] ‼︎ HITCH 27.0ms (frame 16.6ms, ~1 dropped)
+[  17.276] ‼︎ HITCH 30.6ms (frame 16.6ms, ~1 dropped)
+[  26.009] • audio.play — 32ab1d10-2d6e-4269-9a44-c3e5bedd985b.mp3 video=false prefetched=false cached=true
+[  26.010] ▶︎ audio.load — 17b3f9a0b91263a3658dcbf813746350c16d6399.mp3 [main]
+[  26.019] ◀︎ audio.load 9ms [main]
+[  26.019] ▶︎ audio.engineStart [main]
+[  26.102] ◀︎ audio.engineStart 83ms [main]
+[  26.195] • audio.firstTick
+[  26.218] • track.change — SEB - Heather (Tiktok Song) video=false
+[  26.220] ‼︎ HITCH 221.4ms (frame 16.6ms, ~12 dropped)
+[  26.227] ▶︎ palette.current — SEB - Heather (Tiktok Song) [main]
+[  26.268] ◀︎ palette.current 41ms [main]
+[  27.451] • neighbors.warmup
+[  27.451] ▶︎ palette.neighbor — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  27.503] ◀︎ palette.neighbor 52ms [main]
+[  27.503] ▶︎ palette.neighbor — Weird Fishes⧸ Arpeggi (Radiohead) - Live Loop [main]
+[  27.548] ◀︎ palette.neighbor 44ms [main]
+[  28.870] ‼︎ HITCH 95.0ms (frame 16.6ms, ~5 dropped)
+[  29.796] ‼︎ HITCH 56.3ms (frame 16.6ms, ~2 dropped)
+[  29.828] ‼︎ HITCH 26.9ms (frame 16.6ms, ~1 dropped)
+[  29.874] ⧗ window fullscreen ON — cpu now 75%
+[  30.409] ⧖ window fullscreen ON done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 99% peak 114%, thermal 0
+[  30.409] ⧗ window fullscreen OFF — cpu now 114%
+[  31.058] ⧖ window fullscreen OFF done — frames 39, hitches 0, dropped≈0, worst 16.6ms, cpu avg 75% peak 112%, thermal 0
+[  31.058] ⧗ window fullscreen ON — cpu now 37%
+[  31.638] ⧖ window fullscreen ON done — frames 35, hitches 0, dropped≈0, worst 16.6ms, cpu avg 40% peak 42%, thermal 0
+[  31.639] ⧗ window fullscreen OFF — cpu now 37%
+[  32.205] ⧖ window fullscreen OFF done — frames 34, hitches 0, dropped≈0, worst 16.6ms, cpu avg 36% peak 44%, thermal 0
+[  32.206] ⧗ window fullscreen ON — cpu now 29%
+[  32.722] ⧖ window fullscreen ON done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 37% peak 39%, thermal 0
+[  32.722] ⧗ window fullscreen OFF — cpu now 34%
+[  33.321] ⧖ window fullscreen OFF done — frames 36, hitches 0, dropped≈0, worst 16.6ms, cpu avg 33% peak 37%, thermal 0
+[  33.321] ⧗ window fullscreen ON — cpu now 28%
+[  33.870] ⧖ window fullscreen ON done — frames 33, hitches 0, dropped≈0, worst 16.8ms, cpu avg 35% peak 36%, thermal 0
+[  33.870] ⧗ window fullscreen OFF — cpu now 31%
+[  34.468] ⧖ window fullscreen OFF done — frames 36, hitches 0, dropped≈0, worst 16.6ms, cpu avg 32% peak 35%, thermal 0
+[  34.468] ⧗ window fullscreen ON — cpu now 28%
+[  35.000] ⧖ window fullscreen ON done — frames 32, hitches 0, dropped≈0, worst 16.8ms, cpu avg 35% peak 36%, thermal 0
+[  35.000] ⧗ window fullscreen OFF — cpu now 31%
+[  35.704] • audio.play — 2ff4b716-b542-47e0-a504-8665c2840d22.mp3 video=false prefetched=false cached=true
+[  35.705] • track.change — Astrothunder outro perfect loop (slowed⧸reverb) video=false
+[  35.737] ▶︎ palette.current — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  35.737] ◀︎ palette.current 0ms [main]
+[  35.738] ‼︎ HITCH 40.6ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  35.846] ▶︎ audio.load — ef7e65f4816a43969d28867fe3eb952051664eff.mp3 [main]
+[  35.847] ◀︎ audio.load 1ms [main]
+[  35.854] • audio.firstTick
+[  36.213] ⧖ window fullscreen OFF done — frames 72, hitches 1, dropped≈1, worst 40.6ms, cpu avg 45% peak 84%, thermal 0
+[  36.716] ‼︎ HITCH 53.8ms (frame 16.6ms, ~2 dropped)
+[  36.722] ⧗ window fullscreen ON — cpu now 34%
+[  36.952] • neighbors.warmup
+[  36.952] ▶︎ palette.neighbor — White Dress (Alternate Version) - Kanye West [main]
+[  36.994] ◀︎ palette.neighbor 42ms [main]
+[  37.248] ⧖ window fullscreen ON done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 89% peak 104%, thermal 0
+[  37.248] ⧗ window fullscreen OFF — cpu now 108%
+[  37.778] ⧖ window fullscreen OFF done — frames 32, hitches 0, dropped≈0, worst 16.6ms, cpu avg 93% peak 115%, thermal 0
+[  37.778] ⧗ window fullscreen ON — cpu now 53%
+[  38.279] ⧖ window fullscreen ON done — frames 30, hitches 0, dropped≈0, worst 16.8ms, cpu avg 47% peak 52%, thermal 0
+[  38.280] ⧗ window fullscreen OFF — cpu now 39%
+[  38.776] ⧖ window fullscreen OFF done — frames 30, hitches 0, dropped≈0, worst 16.6ms, cpu avg 39% peak 43%, thermal 0
+[  38.777] ⧗ window fullscreen ON — cpu now 43%
+[  39.296] ⧖ window fullscreen ON done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 37% peak 43%, thermal 0
+[  39.296] ⧗ window fullscreen OFF — cpu now 32%
+[  39.776] ⧖ window fullscreen OFF done — frames 29, hitches 0, dropped≈0, worst 16.6ms, cpu avg 36% peak 38%, thermal 0
+[  39.777] ⧗ window fullscreen ON — cpu now 32%
+[  40.242] ⧖ window fullscreen ON done — frames 28, hitches 0, dropped≈0, worst 16.8ms, cpu avg 35% peak 37%, thermal 0
+[  40.242] ⧗ window fullscreen OFF — cpu now 36%
+[  40.877] • audio.play — d7a47c8d-54dd-4a17-be9c-57f8ccbc543b.mp3 video=false prefetched=false cached=true
+[  40.877] • track.change — White Dress (Alternate Version) - Kanye West video=false
+[  40.907] ▶︎ palette.current — White Dress (Alternate Version) - Kanye West [main]
+[  40.907] ◀︎ palette.current 0ms [main]
+[  40.907] ‼︎ HITCH 34.8ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  41.010] ▶︎ audio.load — ee30fadc52d6631a49094f565f6d520fa7e82131.mp3 [main]
+[  41.012] ◀︎ audio.load 2ms [main]
+[  41.032] • audio.firstTick
+[  41.455] ⧖ window fullscreen OFF done — frames 73, hitches 1, dropped≈1, worst 34.8ms, cpu avg 52% peak 88%, thermal 0
+[  41.674] ⧗ window fullscreen ON — cpu now 40%
+[  41.833] ‼︎ HITCH 61.1ms (frame 16.6ms, ~3 dropped) in fullscreen ON
+[  42.178] • neighbors.warmup
+[  42.178] ▶︎ poster — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) [main]
+[  42.205] ⧖ window fullscreen ON done — frames 29, hitches 1, dropped≈3, worst 61.1ms, cpu avg 71% peak 84%, thermal 0
+[  42.205] ⧗ window fullscreen OFF — cpu now 92%
+[  42.283] ‼︎ HITCH 38.7ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  42.304] ‼︎ HITCH 27.9ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  42.973] • audio.play — 2ff4b716-b542-47e0-a504-8665c2840d22.mp3 video=false prefetched=false cached=true
+[  42.974] • track.change — Astrothunder outro perfect loop (slowed⧸reverb) video=false
+[  43.008] ▶︎ palette.current — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  43.008] ◀︎ palette.current 0ms [main]
+[  43.008] ‼︎ HITCH 38.1ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  43.037] ‼︎ HITCH 28.5ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  43.046] ◀︎ poster 868ms [main]
+[  43.046] ▶︎ palette.neighbor — Childish Gambino - Zealots of Stockholm [Free Information] (Drum Cover⧸Remix) [main]
+[  43.090] ◀︎ palette.neighbor 43ms [main]
+[  43.110] ▶︎ audio.load — ef7e65f4816a43969d28867fe3eb952051664eff.mp3 [main]
+[  43.110] ◀︎ audio.load 0ms [main]
+[  43.122] • audio.firstTick
+[  43.419] ⧖ window fullscreen OFF done — frames 70, hitches 4, dropped≈4, worst 38.7ms, cpu avg 88% peak 108%, thermal 0
+[  43.821] ⧗ window fullscreen ON — cpu now 35%
+[  43.858] ‼︎ HITCH 39.3ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  43.898] ‼︎ HITCH 27.3ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  44.211] • neighbors.warmup
+[  44.305] ⧖ window fullscreen ON done — frames 27, hitches 2, dropped≈2, worst 39.3ms, cpu avg 85% peak 108%, thermal 0
+[  44.305] ⧗ window fullscreen OFF — cpu now 108%
+[  44.786] ⧖ window fullscreen OFF done — frames 29, hitches 0, dropped≈0, worst 16.6ms, cpu avg 115% peak 118%, thermal 0
+[  44.786] ⧗ window fullscreen ON — cpu now 91%
+[  45.236] ⧖ window fullscreen ON done — frames 27, hitches 0, dropped≈0, worst 16.6ms, cpu avg 69% peak 91%, thermal 0
+[  45.237] ⧗ window fullscreen OFF — cpu now 52%
+[  45.735] ⧖ window fullscreen OFF done — frames 30, hitches 0, dropped≈0, worst 16.6ms, cpu avg 40% peak 50%, thermal 0
+[  45.736] ⧗ window fullscreen ON — cpu now 34%
+[  46.169] ⧖ window fullscreen ON done — frames 26, hitches 0, dropped≈0, worst 16.6ms, cpu avg 38% peak 38%, thermal 0
+[  46.169] ⧗ window fullscreen OFF — cpu now 40%
+[  46.618] ⧖ window fullscreen OFF done — frames 27, hitches 0, dropped≈0, worst 16.6ms, cpu avg 39% peak 42%, thermal 0
+[  46.619] ⧗ window fullscreen ON — cpu now 34%
+[  47.034] ⧖ window fullscreen ON done — frames 25, hitches 0, dropped≈0, worst 16.6ms, cpu avg 38% peak 39%, thermal 0
+[  47.034] ⧗ window fullscreen OFF — cpu now 39%
+[  48.246] ⧖ window fullscreen OFF done — frames 74, hitches 0, dropped≈0, worst 16.6ms, cpu avg 33% peak 41%, thermal 0
+[  48.932] • audio.play — 32ab1d10-2d6e-4269-9a44-c3e5bedd985b.mp3 video=false prefetched=false cached=true
+[  48.933] • track.change — SEB - Heather (Tiktok Song) video=false
+[  48.963] ▶︎ palette.current — SEB - Heather (Tiktok Song) [main]
+[  48.963] ◀︎ palette.current 0ms [main]
+[  48.963] ‼︎ HITCH 34.6ms (frame 16.6ms, ~1 dropped)
+[  49.067] ▶︎ audio.load — 17b3f9a0b91263a3658dcbf813746350c16d6399.mp3 [main]
+[  49.068] ◀︎ audio.load 0ms [main]
+[  49.089] • audio.firstTick
+[  49.596] ⧗ window fullscreen ON — cpu now 41%
+[  49.800] ‼︎ HITCH 39.3ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  49.827] ‼︎ HITCH 27.3ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  50.129] ⧖ window fullscreen ON done — frames 30, hitches 2, dropped≈2, worst 39.3ms, cpu avg 60% peak 89%, thermal 0
+[  50.129] ⧗ window fullscreen OFF — cpu now 89%
+[  50.172] • neighbors.warmup
+[  50.644] ⧖ window fullscreen OFF done — frames 31, hitches 0, dropped≈0, worst 16.6ms, cpu avg 112% peak 116%, thermal 0
+[  50.644] ⧗ window fullscreen ON — cpu now 101%
+[  51.110] ⧖ window fullscreen ON done — frames 28, hitches 0, dropped≈0, worst 16.6ms, cpu avg 75% peak 101%, thermal 0
+[  51.110] ⧗ window fullscreen OFF — cpu now 54%
+[  51.578] ⧖ window fullscreen OFF done — frames 28, hitches 0, dropped≈0, worst 16.6ms, cpu avg 46% peak 50%, thermal 0
+[  51.579] ⧗ window fullscreen ON — cpu now 39%
+[  51.978] ⧖ window fullscreen ON done — frames 24, hitches 0, dropped≈0, worst 16.6ms, cpu avg 41% peak 42%, thermal 0
+[  51.978] ⧗ window fullscreen OFF — cpu now 40%
+[  52.627] • audio.play — 2ff4b716-b542-47e0-a504-8665c2840d22.mp3 video=false prefetched=false cached=true
+[  52.628] • track.change — Astrothunder outro perfect loop (slowed⧸reverb) video=false
+[  52.656] ▶︎ palette.current — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  52.656] ◀︎ palette.current 0ms [main]
+[  52.656] ‼︎ HITCH 33.6ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  52.761] ▶︎ audio.load — ef7e65f4816a43969d28867fe3eb952051664eff.mp3 [main]
+[  52.762] ◀︎ audio.load 0ms [main]
+[  52.781] • audio.firstTick
+[  53.042] • audio.play — d7a47c8d-54dd-4a17-be9c-57f8ccbc543b.mp3 video=false prefetched=false cached=true
+[  53.043] • track.change — White Dress (Alternate Version) - Kanye West video=false
+[  53.070] • neighbors.warmup
+[  53.071] ▶︎ palette.current — White Dress (Alternate Version) - Kanye West [main]
+[  53.071] ◀︎ palette.current 0ms [main]
+[  53.096] ‼︎ HITCH 40.3ms (frame 16.6ms, ~1 dropped) in fullscreen OFF
+[  53.177] ▶︎ audio.load — ee30fadc52d6631a49094f565f6d520fa7e82131.mp3 [main]
+[  53.178] ◀︎ audio.load 0ms [main]
+[  53.199] • audio.firstTick
+[  53.199] ⧖ window fullscreen OFF done — frames 71, hitches 2, dropped≈2, worst 40.3ms, cpu avg 53% peak 85%, thermal 0
+[  53.986] ‼︎ HITCH 64.8ms (frame 16.6ms, ~3 dropped)
+[  54.289] • neighbors.warmup
+[  54.341] ‼︎ HITCH 36.9ms (frame 16.6ms, ~1 dropped)
+[  54.403] ‼︎ HITCH 33.3ms (frame 16.6ms, ~1 dropped)
+[  55.577] • audio.play — 32ab1d10-2d6e-4269-9a44-c3e5bedd985b.mp3 video=false prefetched=false cached=true
+[  55.578] • track.change — SEB - Heather (Tiktok Song) video=false
+[  55.581] ▶︎ palette.current — SEB - Heather (Tiktok Song) [main]
+[  55.581] ◀︎ palette.current 0ms [main]
+[  55.685] ▶︎ audio.load — 17b3f9a0b91263a3658dcbf813746350c16d6399.mp3 [main]
+[  55.686] ◀︎ audio.load 1ms [main]
+[  55.707] • audio.firstTick
+[  55.708] ‼︎ HITCH 39.4ms (frame 16.6ms, ~1 dropped)
+[  55.735] ‼︎ HITCH 27.0ms (frame 16.6ms, ~1 dropped)
+[  56.477] ‼︎ HITCH 92.7ms (frame 16.6ms, ~5 dropped)
+[  56.813] • neighbors.warmup
+[  57.169] ⧗ window fullscreen ON — cpu now 76%
+[  57.318] ‼︎ HITCH 35.6ms (frame 16.6ms, ~1 dropped) in fullscreen ON
+[  57.718] ⧖ window fullscreen ON done — frames 32, hitches 1, dropped≈1, worst 35.6ms, cpu avg 84% peak 102%, thermal 0
+[  57.718] ⧗ window fullscreen OFF — cpu now 102%
+[  58.217] ⧖ window fullscreen OFF done — frames 30, hitches 0, dropped≈0, worst 16.6ms, cpu avg 105% peak 120%, thermal 0
+[  58.217] ⧗ window fullscreen ON — cpu now 72%
+[  58.668] ⧖ window fullscreen ON done — frames 27, hitches 0, dropped≈0, worst 16.6ms, cpu avg 58% peak 63%, thermal 0
+[  58.668] ⧗ window fullscreen OFF — cpu now 43%
+[  59.148] ⧖ window fullscreen OFF done — frames 29, hitches 0, dropped≈0, worst 16.6ms, cpu avg 43% peak 44%, thermal 0
+[  59.148] ⧗ window fullscreen ON — cpu now 42%
+[  59.597] ⧖ window fullscreen ON done — frames 27, hitches 0, dropped≈0, worst 16.6ms, cpu avg 40% peak 43%, thermal 0
+[  59.597] ⧗ window fullscreen OFF — cpu now 36%
+[  60.390] ‼︎ HITCH 60.9ms (frame 16.6ms, ~3 dropped) in fullscreen OFF
+[  60.810] ⧖ window fullscreen OFF done — frames 71, hitches 1, dropped≈3, worst 60.9ms, cpu avg 42% peak 69%, thermal 0
+[  61.137] • audio.play — 2ff4b716-b542-47e0-a504-8665c2840d22.mp3 video=false prefetched=false cached=true
+[  61.138] ▶︎ audio.load — ef7e65f4816a43969d28867fe3eb952051664eff.mp3 [main]
+[  61.139] ◀︎ audio.load 1ms [main]
+[  61.139] ▶︎ audio.engineStart [main]
+[  61.164] ◀︎ audio.engineStart 25ms [main]
+[  61.187] • audio.firstTick
+[  61.187] • track.change — Astrothunder outro perfect loop (slowed⧸reverb) video=false
+[  61.203] ▶︎ palette.current — Astrothunder outro perfect loop (slowed⧸reverb) [main]
+[  61.203] ◀︎ palette.current 0ms [main]
+[  61.203] • neighbors.warmup
+[  61.203] ‼︎ HITCH 77.8ms (frame 16.6ms, ~4 dropped)
+[  61.711] ⧗ window fullscreen ON — cpu now 47%
+[  62.101] ‼︎ HITCH 43.1ms (frame 16.6ms, ~2 dropped) in fullscreen ON
+[  62.191] ⧖ window fullscreen ON done — frames 27, hitches 1, dropped≈2, worst 43.1ms, cpu avg 44% peak 46%, thermal 0
+[  62.192] ⧗ window fullscreen OFF — cpu now 71%
+[  62.426] • neighbors.warmup
+[  62.676] ⧖ window fullscreen OFF done — frames 29, hitches 0, dropped≈0, worst 16.6ms, cpu avg 91% peak 105%, thermal 0
+[  62.676] ⧗ window fullscreen ON — cpu now 106%
+[  63.075] ⧖ window fullscreen ON done — frames 24, hitches 0, dropped≈0, worst 16.8ms, cpu avg 103% peak 118%, thermal 0
+[  63.075] ⧗ window fullscreen OFF — cpu now 82%
+[  63.734] ‼︎ HITCH 61.7ms (frame 16.6ms, ~3 dropped) in fullscreen OFF
+[  64.288] ⧖ window fullscreen OFF done — frames 71, hitches 1, dropped≈3, worst 61.7ms, cpu avg 50% peak 82%, thermal 0
+[  64.971] • neighbors.warmup

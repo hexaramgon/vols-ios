@@ -233,7 +233,7 @@ struct FolderShareLinkSheet: View {
                     // label beside the switch, so a titled Toggle doubled it.
                     Toggle("", isOn: $allowDownloads)
                         .labelsHidden()
-                        .toggleStyle(.ink(scale: 1.25))
+                        .toggleStyle(.ink)
                         .accessibilityLabel("Allow downloads")
                 }
                 .padding(.horizontal, 16)

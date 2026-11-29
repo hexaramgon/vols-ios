@@ -1,0 +1,45 @@
+   5.888s   66.52 ms  Volspire (1596)        Potentially expensive app update(s)
+   5.988s   16.67 ms  Volspire (1596)        Potentially expensive render, 50 offscreen passes)
+   6.736s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   6.803s   16.67 ms  Volspire (1596)        
+   6.920s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   7.252s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   7.652s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   7.718s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   7.785s   16.60 ms  Volspire (1596)        
+   7.818s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+   8.068s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   8.533s   33.33 ms  Volspire (1596)        Potentially expensive render, 58 offscreen passes)
+   8.633s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   8.700s   16.60 ms  Volspire (1596)        Potentially expensive GPU work
+   8.733s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+   9.083s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+   9.132s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+   9.815s   50.00 ms  Volspire (1596)        Potentially expensive app update(s), Potentially expensive render, 57 offscreen passes)
+   9.865s   16.64 ms  Volspire (1596)        Potentially expensive app update(s)
+   9.881s   16.65 ms  Volspire (1596)        
+   9.914s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  10.097s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  10.181s   66.66 ms  Volspire (1596)        Potentially expensive app update(s), Potentially expensive render, 58 offscreen passes), Potentially expensive GPU work
+  10.247s   16.65 ms  Volspire (1596)        Potentially expensive app update(s)
+  11.113s   49.88 ms  Volspire (1596)        Potentially expensive app update(s)
+  11.412s   49.90 ms  Volspire (1596)        Potentially expensive app update(s)
+  11.479s   16.62 ms  Volspire (1596)        Potentially expensive GPU work
+  12.311s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  12.460s   16.64 ms  Volspire (1596)        Potentially expensive GPU work
+  13.376s   16.61 ms  Volspire (1596)        Potentially expensive app update(s)
+  15.472s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  16.104s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  17.951s   16.61 ms  Volspire (1596)        Potentially expensive app update(s), Potentially expensive render, 53 offscreen passes), Potentially expensive GPU work
+  18.733s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  18.800s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  19.099s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  19.615s   16.67 ms  Volspire (1596)        
+  19.665s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+  19.698s   16.61 ms  Volspire (1596)        Potentially expensive GPU work
+  19.998s   16.67 ms  Volspire (1596)        Potentially expensive app update(s)
+  20.613s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+  21.579s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+  21.862s   16.67 ms  Volspire (1596)        Potentially expensive GPU work
+  22.128s   16.67 ms  Volspire (1596)        
+  46.674s   16.67 ms  Volspire (1596)        Potentially expensive render, 5 offscreen passes)

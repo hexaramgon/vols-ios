@@ -185,6 +185,7 @@ struct ListingDetailScreen: View {
             .padding(.horizontal, ViewConst.screenPaddings)
             .padding(.bottom, 24)
         }
+        .minimizesTabBarOnScroll()
         // Replying (Instagram-style): once the keyboard is up, glide the
         // comment to sit just above the composer, so you can read what you're
         // answering right where you type.
@@ -205,6 +206,7 @@ struct ListingDetailScreen: View {
                 commentDock
             } else {
                 Color.clear.frame(height: dockBottomPadding)
+                    .animation(ConversationState.tabBarMotion, value: conversationState.tabBarMinimized)
             }
         }
         // The dock is placed on the keyboard by hand (dockBottomPadding) as ONE
@@ -488,10 +490,12 @@ private extension ListingDetailScreen {
                         url: url,
                         name: clip.title ?? "Clip \(idx + 1)",
                         fixedWidth: nil,
+                        showsMeta: false,
                         onStartPlaying: {
                             // Don't play over the app's music.
                             if playerController.state.isPlaying { playerController.onPlayPause() }
-                        }
+                        },
+                        seeksOnlyWhilePlaying: true
                     )
                 }
             }
@@ -538,7 +542,7 @@ private extension ListingDetailScreen {
     var respondButton: some View {
         Button { respond() } label: {
             HStack(spacing: 6) {
-                LucideIcon(viewModel.existingConvoId != nil ? .messageSquare : .reply, .sm)
+                LucideIcon(viewModel.existingConvoId != nil ? .messageSquare : .reply, .lg)
                 Text(respondLabel).font(.appSubheadlineSemibold)
             }
             .foregroundStyle(Color.vOnInverse)
@@ -701,7 +705,10 @@ private extension ListingDetailScreen {
     /// grows to include the keyboard while it's up, which cancelled the
     /// keyboard out (the dock stayed behind it).
     var dockBottomPadding: CGFloat {
-        let rest = playerController.tabBarHeight + playerController.miniPlayerAllowance + 8
+        // Minimized, the tab bar carries the mini-player in its own row —
+        // nothing floats above it, so the dock sits right on the bar.
+        let player = conversationState.tabBarMinimized ? 0 : playerController.miniPlayerAllowance
+        let rest = playerController.tabBarHeight + player + 8
         return max(rest, keyboardHeight + 8)
     }
 
@@ -805,8 +812,10 @@ private extension ListingDetailScreen {
         .animation(.easeOut(duration: 0.18), value: viewModel.commentError)
         // OUTSIDE the animations above: focus flips as the keyboard starts, and
         // the focus ease must not animate this padding — only the keyboard's
-        // spring (KeyboardHeightReader) moves it.
+        // spring (KeyboardHeightReader) moves it, or the tab bar's when it
+        // minimizes.
         .padding(.bottom, dockBottomPadding)
+        .animation(ConversationState.tabBarMotion, value: conversationState.tabBarMinimized)
     }
 
     /// `AnyView`: the row nests its replies by calling itself, which an opaque

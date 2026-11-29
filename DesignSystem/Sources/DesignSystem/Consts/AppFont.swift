@@ -10,7 +10,7 @@ import SwiftUI
 // style has a single source of truth — these were exact `.geist(…)` duplicates
 // of the tokens they now point at (values unchanged).
 public enum AppFont {
-    public static let timingIndicator: Font = .appLabel                // 13, semibold
+    public static let timingIndicator: Font = .appCaptionCompactMedium // 12, medium
     public static let button: Font = .appBodyLargeSemibold             // 17, semibold
     public static let mediaListHeaderSubtitle: Font = .appTitle2Regular // 20
     public static let mediaListItemSubtitle: Font = .appFootnote       // 13
@@ -23,8 +23,10 @@ public enum AppFont {
     /// collaborators use `fileTitle` / `fileSubtitle` below. Title in white,
     /// subtitle in the tertiary grey. Change the size HERE — never pick
     /// per-screen fonts for a row.
-    public static let trackTitle: Font = .appCallout                   // 15, medium
-    public static let trackSubtitle: Font = .appSubheadline            // 14
+    // The folder file rows' pair (fileTitle / fileSubtitle), so track rows
+    // and folder rows always match — change those to change both.
+    public static var trackTitle: Font { fileTitle }                   // 14, medium
+    public static var trackSubtitle: Font { fileSubtitle }             // 13
 
     /// The compact row pair — Workspace folder file rows, and the rows that
     /// match them (Analytics tracks, Followers & collaborators, Blocked accounts). Title in

@@ -114,8 +114,8 @@ struct BlockedAccountsScreen: View {
             AvatarView(urlString: user.profileImageUrl, name: user.username, size: 32)
 
             Text("@\(user.username ?? "user")")
-                // Folder file rows' title style.
-                .font(.appFont.fileTitle).foregroundStyle(Color.vTextRow).lineLimit(1)
+                // The settings rows' title size (15 medium).
+                .font(.appCallout).foregroundStyle(Color.vTextRow).lineLimit(1)
 
             Spacer(minLength: 8)
 

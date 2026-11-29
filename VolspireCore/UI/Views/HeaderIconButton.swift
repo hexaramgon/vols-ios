@@ -22,22 +22,46 @@ struct HeaderIconButton: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.inGlassBar) private var inGlassBar
 
     var body: some View {
+        if inGlassBar {
+            glassBody
+        } else {
+            bareBody
+        }
+    }
+
+    /// Inside a nav bar: a Liquid Glass circle (iOS 26 bar button).
+    private var glassBody: some View {
+        Button(action: action) {
+            GlassCircleButtonLabel {
+                LucideIcon(icon, size: GlassChrome.glyphSize)
+                    .foregroundStyle(Color.vText)
+                    .overlay(alignment: .topTrailing) { unreadDot }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var unreadDot: some View {
+        if showDot {
+            Circle()
+                .fill(Color.vUnread)
+                .frame(width: 8, height: 8)
+                .offset(x: 2, y: -2)
+        }
+    }
+
+    private var bareBody: some View {
         Button(action: action) {
             LucideIcon(icon, size: size)
                 .foregroundStyle(Color.vText)
                 // The legibility shadow only makes sense for a light glyph over
                 // art — pin hero overlays dark with `.alwaysDark()`.
                 .shadow(color: .black.opacity(shadow && colorScheme == .dark ? 0.5 : 0), radius: 2, y: 1)
-                .overlay(alignment: .topTrailing) {
-                    if showDot {
-                        Circle()
-                            .fill(Color.vUnread)
-                            .frame(width: 8, height: 8)
-                            .offset(x: 2, y: -2)
-                    }
-                }
+                .overlay(alignment: .topTrailing) { unreadDot }
                 .frame(width: ViewConst.headerButtonSize, height: ViewConst.headerButtonSize)
                 .contentShape(.rect)
         }

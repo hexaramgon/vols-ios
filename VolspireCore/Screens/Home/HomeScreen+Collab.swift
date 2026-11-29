@@ -3,8 +3,8 @@
 //  Volspire
 //
 //  The Collab tab (web collab-section.tsx + PopularPanel), phone order:
-//  Popular Today · role chips · Nearby (map + list) · Listings
-//  preview · Spotlight. The role chips filter the map, the nearby list and
+//  Popular Today · Discover your taste · role chips · Nearby (map + list) ·
+//  Listings preview · Spotlight. The role chips filter the map, the nearby list and
 //  the Spotlight — not the listings.
 //
 
@@ -56,10 +56,42 @@ extension HomeScreen {
                 collabLoaded
             }
         }
+        // Every track, for Discover your taste (one page of 100, once).
+        .task { await feedStore.loadAllTracksIfNeeded() }
         .task(id: selectedRoles) {
             await feedStore.setArtistRoles(Array(selectedRoles))
             await feedStore.loadArtistLocations()
         }
+    }
+
+    /// Every track — the web's "Fresh tracks" list (`get_home_feed`), plus
+    /// Popular Today / short tracks / snippets while it loads — de-duplicated:
+    /// Discover your taste's pool. Only tracks that can play.
+    var discoverPool: [HomeTrack] {
+        var seen = Set<String>()
+        let all = feedStore.allTracks + feedStore.popularTracks + feedStore.demos + feedStore.samples
+        return all.filter { $0.audioURL != nil && seen.insert($0.id).inserted }
+    }
+
+    /// "More like this" as a playlist-style page: the landed track first,
+    /// then every track, closest first.
+    func openMoreLikeThis(_ anchor: HomeTrack, _ ranked: [HomeTrack]) {
+        let items = ([anchor] + ranked).map { t in
+            Media(id: MediaID(t.id),
+                  meta: MediaMeta(artwork: t.coverURL, title: t.title, artist: t.artist, artistId: t.artistId, audioURL: t.audioURL))
+        }
+        // Start the list now, from the landed track: it becomes the queue, so
+        // Next plays the closest match (it used to only open the page, leaving
+        // the spin's one-track queue — Next had nothing to go to). Already
+        // playing, the landed track carries on without restarting.
+        Task { await dependencies.mediaPlayer.play(MediaID(anchor.id), queue: items) }
+        router.navigateToMedia(
+            items: items,
+            listMeta: .init(artwork: nil, title: "More like \(anchor.title)",
+                            subtitle: "Every track on Volspire, closest to this one first."),
+            showSave: false,
+            compactHeader: true
+        )
     }
 
     /// The first load failed with nothing to show (offline): charts, artists
@@ -75,6 +107,16 @@ extension HomeScreen {
                 .loadingCrossfade(feedStore.loadState == .loaded)
                 .padding(.bottom, 16)
                 .padding(.top, -16)
+
+            // Under Popular Today: the track slot machine that learns your
+            // taste (DiscoverTaste.swift).
+            if !discoverPool.isEmpty {
+                DiscoverTasteSection(pool: discoverPool, playback: playback) { anchor, ranked in
+                    openMoreLikeThis(anchor, ranked)
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+            }
 
             VStack(alignment: .leading, spacing: 0) {
                 collabBody
@@ -204,13 +246,19 @@ extension HomeScreen {
             }
         } else {
             let featured = Array(people.prefix(5))
-            LazyVStack(alignment: .leading, spacing: 40) {
+            VStack(alignment: .leading, spacing: 40) {
+                // Built with the page, not lazily: the map is a picture drawn
+                // once its frame is laid out, and in the lazy stack that only
+                // happened as it scrolled into view — it popped in late. Built
+                // up front, it's drawn while you're still at the top.
                 nearby
-                listingsPreview
-                SpotlightSection(artists: featured, index: $spotlightIndex, playback: playback,
-                                 selectedRoles: selectedRoles,
-                                 onProfile: { router.navigateToProfile(userId: $0) })
-                    .opacity(refilterOpacity)
+                LazyVStack(alignment: .leading, spacing: 40) {
+                    listingsPreview
+                    SpotlightSection(artists: featured, index: $spotlightIndex, playback: playback,
+                                     selectedRoles: selectedRoles,
+                                     onProfile: { router.navigateToProfile(userId: $0) })
+                        .opacity(refilterOpacity)
+                }
             }
         }
     }
@@ -245,9 +293,10 @@ extension HomeScreen {
             VStack(alignment: .leading, spacing: 12) {
                 // Says where it goes (the Listings tab), not "more" in place.
                 HomeSectionHeader(title: "Listings", trailingTitle: "Go to Listings", trailingIcon: .arrowRight) { selectTab(.listings) }
-                VStack(spacing: 12) {
+                VStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { i, listing in
-                        ListingPostCard(listing: listing, respondInSheet: true, horizontalInset: 14).staggeredAppear(i, in: "explore.listingsPreview")
+                        ListingPostCard(listing: listing, respondInSheet: true, horizontalInset: 8,
+                                        showsDivider: i < rows.count - 1).staggeredAppear(i, in: "explore.listingsPreview")
                     }
                 }
                 // Cards run wider than the page's text column.
@@ -517,7 +566,7 @@ private struct NearbySection<Filter: View>: View {
             .buttonStyle(.plain)
             // Discovery list: following is one-way here — once followed the
             // button goes inactive (unfollow from their profile).
-            FollowIconButton(userId: a.artist.id, fallback: a.artist.isFollowing, size: .md, lockOnceFollowing: true)
+            FollowIconButton(userId: a.artist.id, fallback: a.artist.isFollowing, size: .lg, lockOnceFollowing: true)
         }
         .padding(.vertical, 10)
     }
@@ -558,9 +607,19 @@ private struct PopularCard: View {
     static let rankSpacing: CGFloat = 10
 
     private var cover: CGFloat { isLead ? 96 : 52 }
-    private var playsText: String? {
+    private var plays: Int? {
         guard let n = track.streams, n > 0 else { return nil }
-        return "\(n.compactCount) \(n == 1 ? "play" : "plays")"
+        return n
+    }
+
+    /// ▶ 1.2K — the play icon in place of the word (as in Search's rows).
+    private func playsLabel(_ n: Int) -> some View {
+        HStack(spacing: 3) {
+            LucideIcon(.play, .xs)
+            Text(n.compactCount).monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(n.compactCount) \(n == 1 ? "play" : "plays")")
     }
 
     var body: some View {
@@ -610,10 +669,9 @@ private struct PopularCard: View {
                 .font(.appFootnote)
                 .foregroundStyle(Color.vText2)
                 .lineLimit(1)
-            if let playsText {
-                Text(playsText)
+            if let plays {
+                playsLabel(plays)
                     .font(.appCaption)
-                    .monospacedDigit()
                     .foregroundStyle(Color.vText3)
             }
         }
@@ -626,10 +684,16 @@ private struct PopularCard: View {
                 .font(.appSubheadlineMedium)
                 .foregroundStyle(Color.vText)
                 .lineLimit(1)
-            Text(["@\(track.artist)", playsText].compactMap { $0 }.joined(separator: " · "))
-                .font(.appFootnote)
-                .foregroundStyle(Color.vText2)
-                .lineLimit(1)
+            // @artist · ▶ 1.2K
+            HStack(spacing: 4) {
+                Text("@\(track.artist)").lineLimit(1)
+                if let plays {
+                    Text("·")
+                    playsLabel(plays).fixedSize()
+                }
+            }
+            .font(.appFootnote)
+            .foregroundStyle(Color.vText2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

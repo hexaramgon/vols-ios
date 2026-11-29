@@ -17,11 +17,25 @@ import UIKit
 struct CommentComposerBar: View {
     @Bindable var model: NowPlayingCommentsModel
     var composerNamespace: Namespace.ID?
+    /// Follow the app's light / dark theme (the file player) instead of the
+    /// track player's always-dark look.
+    var followsTheme = false
+
+    @Environment(\.colorScheme) private var appScheme
+    /// The composer's ink: white on the dark player, the theme's text colour
+    /// when following the theme.
+    private var ink: Color { followsTheme ? .vText : .white }
+    private var scheme: ColorScheme { followsTheme ? appScheme : .dark }
 
     @Environment(PlayerController.self) private var controller
     @FocusState private var isFocused: Bool
 
     @State private var keyboardTopY: CGFloat = .greatestFiniteMagnitude
+    /// The card's opaque backdrop. It stays while the card rides the keyboard
+    /// back down and only fades once it has landed — dropping it with focus
+    /// left the see-through card sliding over the comment rows and the
+    /// controls on its way down (the jumble at the bottom).
+    @State private var backdropShown = false
     @State private var barMaxY: CGFloat = 0
     @State private var barMinY: CGFloat = 0
 
@@ -30,12 +44,16 @@ struct CommentComposerBar: View {
         currentFileId == nil ? controller.state.currentMediaID?.value : nil
     }
 
+    /// How far the card rides up: its CONTENT (above the bottom inset) ends
+    /// 16pt over the keyboard. Measured from the content, with an inset that
+    /// never changes — the inset used to shrink as the keyboard showed, which
+    /// re-measured the card mid-rise and moved the target: the card (and the
+    /// file player's waveform following it) went up, then back down.
     private var keyboardOverlap: CGFloat {
-        guard keyboardTopY < barMaxY else { return 0 }
-        return barMaxY - keyboardTopY + 8
+        let contentBottom = barMaxY - bottomInset
+        guard keyboardTopY < contentBottom else { return 0 }
+        return contentBottom - keyboardTopY + 16
     }
-
-    private var keyboardVisible: Bool { keyboardTopY < .greatestFiniteMagnitude }
 
     /// The card's visible top while it rides the keyboard; none when it's down.
     private var liftedTopY: CGFloat {
@@ -46,10 +64,10 @@ struct CommentComposerBar: View {
     /// dismissing the keyboard collapses it back to the slim one-line pill.
     private var expanded: Bool { isFocused }
 
-    /// Bottom inset for the card: clears the home indicator when the keyboard is
-    /// down, sits tight to the keyboard when it's up.
+    /// Bottom inset for the card: clears the home indicator. Constant — with
+    /// the keyboard up it just sits behind the keyboard (see `keyboardOverlap`).
     private var bottomInset: CGFloat {
-        keyboardVisible ? 8 : max(ViewConst.safeAreaInsets.bottom, 14)
+        max(ViewConst.safeAreaInsets.bottom, 14)
     }
 
     // MARK: Timestamp state
@@ -97,8 +115,8 @@ struct CommentComposerBar: View {
                     // Grow up to 6 lines while typing; collapse to a single
                     // truncated line once dismissed so the pill preview stays slim.
                     .lineLimit(expanded ? 1 ... 6 : 1 ... 1)
-                    .foregroundStyle(.white)
-                    .tint(.white)
+                    .foregroundStyle(ink)
+                    .tint(ink)
                     .focused($isFocused)
                     .submitLabel(.send)
 
@@ -111,10 +129,13 @@ struct CommentComposerBar: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
 
-            // Timestamp + send row only once expanded (typing).
+            // Timestamp + send row only once expanded (typing). It leaves at
+            // once: fading out it stayed behind as a ghost while the card
+            // rode the keyboard down.
             if expanded {
+                Group {
                 Divider()
-                    .overlay(Color.white.opacity(0.1))
+                    .overlay(ink.opacity(0.1))
                     .padding(.horizontal, 14)
 
                 HStack(spacing: 8) {
@@ -122,13 +143,15 @@ struct CommentComposerBar: View {
                         // Clock: drop the start at the current position.
                         Button { dropTimestamp() } label: {
                             LucideIcon(.clock, .xl)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(ink)
                         }
                         .buttonStyle(.plain)
                     } else {
                         // Start dropped → show it, plus Stop (make range) and Clear.
                         timestampChip
-                        PastPlayheadGate(start: openRangeStart) {
+                        // Shown like the time and Clear — no gate, no animation of
+                        // its own (it ends the range once the playhead has moved on).
+                        if openRangeStart != nil {
                             chipButton(systemImage: "stop.fill", label: "Stop") { stopRange() }
                         }
                         chipButton(systemImage: "xmark", label: "Clear") { clearTimestamp() }
@@ -136,14 +159,15 @@ struct CommentComposerBar: View {
 
                     Spacer(minLength: 0)
                     NearLimitCounter(count: model.commentText.limitCount, limit: Self.commentLimit)
-                        .environment(\.colorScheme, .dark)
+                        .environment(\.colorScheme, scheme)
                     if model.canSend || model.isSending {
                         sendButton
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .transition(.opacity)
+                }
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
         }
         .background(
@@ -157,11 +181,11 @@ struct CommentComposerBar: View {
         .padding(.top, 12)
         .padding(.bottom, bottomInset)
         .frame(maxWidth: .infinity)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, scheme)
         // Opaque bar only when expanded (lifted over the comments); the collapsed
         // pill sits below the comments and needs no backing.
         .background(alignment: .top) {
-            if expanded { barBackground }
+            if backdropShown { barBackground.transition(.opacity) }
         }
         .offset(y: -keyboardOverlap)
         .background(
@@ -176,7 +200,9 @@ struct CommentComposerBar: View {
             }
         )
         .animation(.smooth(duration: 0.28), value: expanded)
-        .animation(.easeOut(duration: 0.25), value: keyboardTopY)
+        // The keyboard's own spring: the bar rides it exactly (an easeOut
+        // fell behind — the keyboard covered the bar, then it popped up).
+        .animation(.keyboard, value: keyboardTopY)
         // Send button scale-fades in when there's something to post (matches chat).
         .animation(.spring(response: 0.32, dampingFraction: 0.72), value: model.canSend)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notif in
@@ -213,12 +239,21 @@ struct CommentComposerBar: View {
         // stays true through the dismissing tap — no race like keyboard notifications.)
         .onChange(of: isFocused) { _, focused in
             model.composerFocused = focused
+            if focused {
+                backdropShown = true
+            } else {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(380))
+                    guard !isFocused else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { backdropShown = false }
+                }
+            }
             // A new comment is timed by default: starting one drops the stamp
             // at the current position (Clear removes it). Set plainly — the
             // focus change rides the keyboard animation, never withAnimation it.
             if focused, model.commentTimestamp == nil, model.replyingTo == nil,
                model.commentText.isEmpty {
-                model.commentTimestamp = (controller.progress?.elapsedTime ?? 0).rounded(.down)
+                model.commentTimestamp = controller.currentTime
             }
         }
     }
@@ -228,13 +263,13 @@ struct CommentComposerBar: View {
         HStack(spacing: 6) {
             Text("Replying to @\(comment.user.username ?? "user")")
                 .font(.appCaption)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(ink.opacity(0.55))
             Spacer(minLength: 0)
             Button { model.replyingTo = nil } label: {
                 // The Lucide ×, a size up from the old 10pt glyph, with a
                 // proper tap target.
                 LucideIcon(.x, .md)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(ink.opacity(0.6))
                     .frame(width: 28, height: 28)
                     .minimumHitArea(for: 28)
             }
@@ -249,16 +284,17 @@ struct CommentComposerBar: View {
 
     // MARK: Pieces
 
-    /// Drops the start at the current position (whole seconds — the column is an
-    /// integer, matching the web's Math.floor).
+    /// Drops the start at the playhead — the exact moment (stored to the
+    /// millisecond), so it lines up with the waveform where it was pressed.
     private func dropTimestamp() {
-        let now = (controller.progress?.elapsedTime ?? 0).rounded(.down)
+        let now = controller.currentTime
         withAnimation(.smooth(duration: 0.2)) { model.commentTimestamp = now }
     }
 
-    /// Ends the range at the current position (only once the playhead is past start).
+    /// Ends the range at the playhead — the exact moment Stop is pressed
+    /// (only once the playhead is past start).
     private func stopRange() {
-        let now = (controller.progress?.elapsedTime ?? 0).rounded(.down)
+        let now = controller.currentTime
         guard let start = model.commentTimestamp, now > start else { return }
         withAnimation(.smooth(duration: 0.2)) { model.commentTimestampEnd = now }
     }
@@ -273,18 +309,18 @@ struct CommentComposerBar: View {
     /// Read-only chip showing the dropped start (or start → end range).
     private var timestampChip: some View {
         HStack(spacing: 4) {
-            LucideIcon(.clock, .xs).foregroundStyle(.white.opacity(0.55))
+            LucideIcon(.clock, .xs).foregroundStyle(ink.opacity(0.55))
             Text((model.commentTimestamp ?? 0).asTimeString(style: .positional)).monospacedDigit()
             if let end = model.commentTimestampEnd {
-                Text("→").foregroundStyle(.white.opacity(0.45))
+                Text("→").foregroundStyle(ink.opacity(0.45))
                 Text(end.asTimeString(style: .positional)).monospacedDigit()
             }
         }
         .font(.appCaptionMedium)
-        .foregroundStyle(.white)
+        .foregroundStyle(ink)
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Color.white.opacity(0.12), in: Capsule())
+        .background(ink.opacity(0.12), in: Capsule())
     }
 
     /// A small labelled pill button (Stop / Clear) beside the timestamp chip.
@@ -296,10 +332,10 @@ struct CommentComposerBar: View {
                 Text(label)
             }
             .font(.appCaptionMedium)
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(ink.opacity(0.7))
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Color.white.opacity(0.08), in: Capsule())
+            .background(ink.opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -319,12 +355,22 @@ struct CommentComposerBar: View {
 
     /// Frosted, darkened bar that extends far down so the gap to the keyboard stays
     /// covered after the lift offset.
+    @ViewBuilder
     private var barBackground: some View {
-        Rectangle()
-            .fill(.regularMaterial)
-            .frame(height: 800)
-            .overlay(Color.black.opacity(0.2))
-            .allowsHitTesting(false)
+        if followsTheme {
+            // The themed page's own colour, solid — no material under it (as
+            // it faded out, the material showed through as a light flash).
+            Rectangle()
+                .fill(Color.vBase)
+                .frame(height: 800)
+                .allowsHitTesting(false)
+        } else {
+            Rectangle()
+                .fill(.regularMaterial)
+                .frame(height: 800)
+                .overlay(Color.black.opacity(0.2))
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -341,19 +387,3 @@ extension View {
     }
 }
 
-/// Shows its content once the playhead has passed `start` (the comment's
-/// dropped timestamp), so a range can end. It reads the live progress itself,
-/// so only this gate — not the whole composer — re-renders per playback tick.
-private struct PastPlayheadGate<Content: View>: View {
-    @Environment(PlayerController.self) private var controller
-    let start: Double?
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        let passed = start.map { (controller.progress?.elapsedTime ?? 0).rounded(.down) > $0 } ?? false
-        Group {
-            if passed { content }
-        }
-        .animation(.smooth(duration: 0.2), value: passed)
-    }
-}

@@ -4,7 +4,7 @@
 //
 //  Listing detail for a marketplace pack or service. A pack is built like a
 //  workspace folder (FolderContentsScreen): "‹ Marketplace" band titled with
-//  the pack type, the cover's colour wash, the cover with Folder /
+//  the pack type, the cover (on the plain page) with Folder /
 //  Download on its bottom edge, display-type name, description, tags,
 //  creator + downloads, then flat Samples (tap to preview) / Reviews
 //  sections (write / delete your own via ReviewViews.swift). A service keeps the parallax cover hero with its packages,
@@ -95,6 +95,7 @@ struct MarketplaceDetailScreen: View {
             ScrollView {
                 if isPack { packPage } else { servicePage }
             }
+            .minimizesTabBarOnScroll()
             .scrollIndicators(.hidden)
             // Past the response cache — an edit elsewhere shows on a pull.
             .refreshable {
@@ -173,7 +174,7 @@ struct MarketplaceDetailScreen: View {
         }
     }
 
-    /// Pack: the folder page's see-through "‹ Marketplace" band over the wash.
+    /// Pack: the folder page's see-through "‹ Marketplace" band over the hero.
     /// Service: white back + "…" over the cover at rest, then the frosted bar
     /// with the centred title and @creator.
     @ViewBuilder
@@ -681,8 +682,8 @@ private struct MarketplaceMetaStat: Identifiable {
 // MARK: - Pack hero (the folder page's)
 
 private extension MarketplaceDetailScreen {
-    /// The cover's colour washes down from the top, the cover sits like an
-    /// album with the actions on its bottom edge, and the name is display type.
+    /// The cover sits like an album with the actions on its bottom edge,
+    /// and the name is display type — on the plain page.
     var packHero: some View {
         VStack(alignment: .leading, spacing: 20) {
             // The folder's cover row; narrower phones step down to the smaller
@@ -722,17 +723,8 @@ private extension MarketplaceDetailScreen {
         .padding(.top, Self.backTitleBandHeight + 20)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .top) {
-            // The wash from the top of the screen down past the hero,
-            // stretching on overscroll.
-            GeometryReader { geo in
-                let stretch = max(0, geo.frame(in: .scrollView).minY)
-                FolderPalette.wash(name: title)
-                    .frame(height: 320 + Self.backTitleBandHeight + stretch)
-                    .offset(y: -stretch)
-            }
-            .allowsHitTesting(false)
-        }
+        // No colour wash (trying it without, 2026-11-21 — like profiles): the
+        // pack hero sits on the plain page; the cover is the only colour.
     }
 
     func packCoverRow(side: CGFloat, compact: Bool = false) -> some View {
@@ -1393,6 +1385,15 @@ private final class SamplePreviewPlayer {
 
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private let audioToken = UUID()
+
+    /// Claims the one-sound-at-a-time slot (pauses the main player / any clip).
+    private func claimAudio() {
+        ExclusiveAudio.shared.begin(token: audioToken) { [weak self] in
+            self?.player?.pause()
+            self?.isPlaying = false
+        }
+    }
 
     /// Audio the server sent a URL for (free packs send every file's).
     static func canPlay(_ file: ApiPackFile) -> Bool {
@@ -1403,7 +1404,13 @@ private final class SamplePreviewPlayer {
 
     func toggle(_ file: ApiPackFile, storage: StorageService) {
         if currentId == file.fileId, let player {
-            if isPlaying { player.pause(); isPlaying = false } else { player.play(); isPlaying = true }
+            if isPlaying {
+                player.pause(); isPlaying = false
+                ExclusiveAudio.shared.end(token: audioToken)
+            } else {
+                claimAudio()
+                player.play(); isPlaying = true
+            }
             return
         }
         stop()
@@ -1429,6 +1436,7 @@ private final class SamplePreviewPlayer {
             }
             isLoading = false
             isPlaying = true
+            self.claimAudio()
             player.play()
         }
     }
@@ -1436,6 +1444,7 @@ private final class SamplePreviewPlayer {
     func stop() {
         player?.pause()
         player = nil
+        ExclusiveAudio.shared.end(token: audioToken)
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         currentId = nil

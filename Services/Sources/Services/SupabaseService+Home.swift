@@ -26,6 +26,14 @@ public extension SupabaseService {
         try await cachedRpc("get_following_feed", params: ["p_limit": limit, "p_offset": offset], ttl: CacheTTL.short)
     }
 
+    /// Every public track, shuffled by `seed` and paged — the web's "Fresh
+    /// tracks" list (`get_home_feed`, via its /api/data/home-feed route).
+    func getHomeFeed(seed: Int, limit: Int, offset: Int) async throws -> [ApiFeedTrack] {
+        try await cachedRpc("get_home_feed",
+                            params: ["p_seed": seed, "p_limit": limit, "p_offset": offset],
+                            ttl: CacheTTL.medium)
+    }
+
     /// Tracks their owners flagged "looking for collab" (`get_collab_tracks`).
     func getCollabTracks(limit: Int = 24, offset: Int = 0) async throws -> [ApiFeedTrack] {
         try await cachedRpc("get_collab_tracks", params: ["p_limit": limit, "p_offset": offset], ttl: CacheTTL.medium)
