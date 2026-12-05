@@ -347,7 +347,8 @@ final class FeedStore {
         let generation = locationsGeneration
         locationsRolesKey = key
         do {
-            let found = mapArtists(try await service.getExploreArtists(roles: artistRoles, limit: 200, offset: 0))
+            // Nearby skips discovery-hidden artists (web useArtistLocations).
+            let found = mapArtists(try await service.getExploreArtists(roles: artistRoles, limit: 200, offset: 0, discoverableOnly: true))
             let rows = try await service.getOpenToCollabLocations(ids: found.map(\.id))
             guard generation == locationsGeneration else { return }
             let locationOf = Dictionary(rows.map { ($0.userId.lowercased(), $0.location) }, uniquingKeysWith: { a, _ in a })

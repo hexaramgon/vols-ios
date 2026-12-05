@@ -39,6 +39,10 @@ struct AppView: View {
                         .environment(dependencies.listingsStore)
                         .environment(dependencies.feedStore)
                         .environment(dependencies.packsStore)
+                        .environment(dependencies.downloadStore)
+                        // Saved-for-offline tracks: drop any deleted / made
+                        // private while away (once signed in — see revalidate).
+                        .task { await dependencies.downloadStore.revalidate() }
                 case .needsProfile:
                     // Signed in with no profile row — finish the account before
                     // the app opens (see AuthManager.AuthState.needsProfile).

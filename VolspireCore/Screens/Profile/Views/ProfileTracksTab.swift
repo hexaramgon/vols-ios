@@ -62,6 +62,7 @@ struct ProfileTracksTab: View {
                             if isOwnProfile { trackOptionsButton(track) }
                         }
                     }
+                    .offlineAvailability(track.audioURL)
                     .onTapGesture { viewModel.play(track) }
                     .staggeredAppear(i, in: "profile.tracks-\(ObjectIdentifier(viewModel).hashValue)")
                 }

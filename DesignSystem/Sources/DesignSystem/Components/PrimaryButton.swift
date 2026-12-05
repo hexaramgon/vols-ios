@@ -81,7 +81,7 @@ public struct PrimaryButton: View {
                 } else {
                     HStack(spacing: 6) {
                         if let icon { LucideIcon(icon, .md) }
-                        Text(title).font(size.font).lineLimit(1)
+                        Text(title.titleCased).font(size.font).lineLimit(1)
                     }
                     .modifier(CapsuleLabelFit(expands: expands))
                 }

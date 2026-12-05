@@ -8,7 +8,7 @@
 //
 
 import Foundation
-import Network
+import SharedUtilities
 
 enum ReadAheadPolicy {
     /// Upcoming tracks to keep downloaded:
@@ -16,10 +16,10 @@ enum ReadAheadPolicy {
     /// - Cellular / hotspot: 2 — the next skip and a double swipe, nothing more.
     /// - Low Data Mode: 1.
     static var trackCount: Int {
-        let path = monitor.currentPath
-        guard path.status == .satisfied else { return 2 }
-        if path.isConstrained { return 1 }
-        if path.isExpensive { return 2 }
+        let status = NetworkMonitor.snapshot
+        guard status.isOnline else { return 2 }
+        if status.isConstrained { return 1 }
+        if status.isExpensive { return 2 }
         return 5
     }
 
@@ -32,11 +32,6 @@ enum ReadAheadPolicy {
     static let maxConcurrent = 2
 
     /// Starts watching the network (so the first read-ahead already knows it).
-    static func start() { _ = monitor }
-
-    private static let monitor: NWPathMonitor = {
-        let monitor = NWPathMonitor()
-        monitor.start(queue: DispatchQueue.global(qos: .utility))
-        return monitor
-    }()
+    /// The app's one monitor (`NetworkMonitor`) — offline mode reads it too.
+    @MainActor static func start() { NetworkMonitor.start() }
 }

@@ -64,6 +64,33 @@ public final class MediaPlayer {
         set { urlPlayer.resolveRemoteURL = newValue }
     }
 
+    /// Offline downloads: the app's own file for a queued URL, played before
+    /// the played-audio cache or the network (see `URLAudioPlayer`).
+    public var localFileProvider: (@MainActor (URL) -> URL?)? {
+        get { urlPlayer.localFileProvider }
+        set { urlPlayer.localFileProvider = newValue }
+    }
+
+    /// Whether `url` plays as video NOW: a video track — unless it's playing
+    /// from a copy saved as its audio only (offline), which shows the cover.
+    /// The app's display checks use this, so they agree with the engine.
+    public func playsVideo(_ url: URL) -> Bool {
+        guard Self.isVideoURL(url) else { return false }
+        if let local = localFileProvider?(url), !Self.isVideoURL(local) { return false }
+        return true
+    }
+
+    /// Offline: a track was picked that has no copy on this device. The app
+    /// says "Not available offline" (nothing starts, nothing changes).
+    public var onUnavailableOffline: (@MainActor (MediaID) -> Void)?
+
+    /// Whether `url` can start right now: online, or a copy is already on this
+    /// device (playing now, played before, or read ahead). Offline mode greys
+    /// out the rest.
+    public func canPlayNow(_ url: URL) -> Bool {
+        NetworkMonitor.snapshot.isOnline || urlPlayer.hasLocalCopy(url)
+    }
+
     /// Post-effects audio node the visualizer taps — see `URLAudioPlayer`.
     public var visualizerAudioNode: AVAudioNode { urlPlayer.visualizerAudioNode }
 
@@ -138,6 +165,11 @@ public final class MediaPlayer {
             debugLog("MediaPlayer Error: there is no mediaID \(mediaID) in items.")
             return
         }
+        // Offline and not on the device: say so instead of a load that fails.
+        guard canPlay(mediaID) else {
+            onUnavailableOffline?(mediaID)
+            return
+        }
         originalItems = items
         self.items = shuffleEnabled ? Self.shuffledOrder(items, pinnedFirst: mediaID) : items
         guard let index = self.items.firstIndex(of: mediaID) else { return }
@@ -182,7 +214,11 @@ public final class MediaPlayer {
         else {
             return
         }
-        let nextIndex = items.indices.contains(index + 1) ? index + 1 : 0
+        // Offline: the next track that's on the device (wrapping, like online).
+        guard let nextIndex = playableIndex(from: index, step: 1, wraps: true) else {
+            onUnavailableOffline?(mediaID)
+            return
+        }
         playItem(at: nextIndex)
     }
 
@@ -278,8 +314,11 @@ public final class MediaPlayer {
         else {
             return
         }
-        let nextIndex = items.indices.contains(index - 1) ? index - 1 : items.count - 1
-        playItem(at: nextIndex)
+        guard let previousIndex = playableIndex(from: index, step: -1, wraps: true) else {
+            onUnavailableOffline?(mediaID)
+            return
+        }
+        playItem(at: previousIndex)
     }
 }
 
@@ -361,6 +400,29 @@ private extension MediaPlayer {
         updateMeta()
         updateCommandProfile()
         prefetchNextTrack(after: index)
+    }
+
+    func canPlay(_ id: MediaID) -> Bool {
+        // No metadata: playItem drops it (deleted / unavailable) — not an offline question.
+        guard let url = mediaState?.metaOfMedia(withID: id)?.audioURL else { return true }
+        return canPlayNow(url)
+    }
+
+    /// The first queue index `step` away from `index` (then further in that
+    /// direction) that can play now. Online that's always the neighbour;
+    /// offline it skips what isn't on the device. Nil when nothing can.
+    func playableIndex(from index: Int, step: Int, wraps: Bool) -> Int? {
+        var i = index
+        for _ in 0..<max(items.count - 1, 0) {
+            i += step
+            if !items.indices.contains(i) {
+                guard wraps else { return nil }
+                i = step > 0 ? 0 : items.count - 1
+            }
+            if i == index { return nil }
+            if canPlay(items[i]) { return i }
+        }
+        return nil
     }
 
     /// A shuffled queue order with `pinned` first — so enabling shuffle (or
@@ -624,15 +686,11 @@ extension MediaPlayer: URLAudioPlayerDelegate {
             loopToStart()
             return
         }
-        if let index = items.firstIndex(of: mediaID) {
-            if items.indices.contains(index + 1) {
-                playItem(at: index + 1)
-                return
-            }
-            if repeatMode == .all {
-                playItem(at: 0)
-                return
-            }
+        if let index = items.firstIndex(of: mediaID),
+           // Offline, tracks that aren't on the device are skipped.
+           let next = playableIndex(from: index, step: 1, wraps: repeatMode == .all) {
+            playItem(at: next)
+            return
         }
         // Repeat off and the queue is done: back to the top, paused — the first
         // track at 0:00 with the whole queue up next again, so Play starts the
@@ -670,6 +728,10 @@ public extension MediaPlayer {
     /// showed, even when it's a swipe ahead of playback).
     func skip(to id: MediaID) {
         guard let index = items.firstIndex(of: id) else { return }
+        guard canPlay(id) else {
+            onUnavailableOffline?(id)
+            return
+        }
         playItem(at: index)
     }
 

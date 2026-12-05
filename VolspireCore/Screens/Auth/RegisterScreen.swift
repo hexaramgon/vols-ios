@@ -427,18 +427,23 @@ struct RegisterScreen: View {
             }
             .toggleStyle(.ink)
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Your roles")
-                    .font(.appCalloutSemibold)
-                    .foregroundStyle(Color.vText)
-                Text("Optional — helps people find your work. Pick up to \(ProfileRoles.max).")
-                    .font(.appFootnote)
-                    .foregroundStyle(Color.vText3)
+            // Roles are part of being open to collaboration: they show (and
+            // are saved) only once the toggle is on.
+            if viewModel.openToCollab {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Your roles")
+                        .font(.appCalloutSemibold)
+                        .foregroundStyle(Color.vText)
+                    Text("Optional — helps people find your work. Pick up to \(ProfileRoles.max).")
+                        .font(.appFootnote)
+                        .foregroundStyle(Color.vText3)
 
-                RolePicker(selection: Binding(
-                    get: { viewModel.tags },
-                    set: { viewModel.tags = $0 }
-                ))
+                    RolePicker(selection: Binding(
+                        get: { viewModel.tags },
+                        set: { viewModel.tags = $0 }
+                    ))
+                }
+                .transition(.opacity.combined(with: .offset(y: -6)))
             }
 
             // Social sign-in never sees the password step, where the email path
@@ -447,6 +452,7 @@ struct RegisterScreen: View {
                 termsAgreement(viewModel)
             }
         }
+        .animation(.smooth(duration: 0.3), value: viewModel.openToCollab)
     }
 
     /// Location with MapKit autocomplete — suggestions drop down inside the

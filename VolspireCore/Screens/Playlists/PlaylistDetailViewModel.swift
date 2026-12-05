@@ -17,6 +17,9 @@ final class PlaylistDetailViewModel {
 
     var detail: ApiPlaylistDetail?
     var state: LoadState = .loading
+    /// The last load failed for lack of a connection (not a refusal — a
+    /// deleted or now-private playlist must not open from its saved copy).
+    var failedOffline = false
 
     /// Edit sheet state (name, description, and an optionally picked new cover).
     var showEdit = false
@@ -65,10 +68,12 @@ final class PlaylistDetailViewModel {
         do {
             let detail = try await service.getPlaylist(playlistId: playlistId)
             self.detail = detail
+            failedOffline = false
             for track in detail.tracks ?? [] { await mediaState?.addTrack(media(for: track)) }
             state = .loaded
         } catch {
             debugLog("[PlaylistDetailVM] load: \(error)")
+            if case SupabaseError.network = error { failedOffline = true } else { failedOffline = false }
             state.fail(error, ifEmpty: detail == nil)
         }
     }

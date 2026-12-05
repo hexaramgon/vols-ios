@@ -25,10 +25,20 @@ import SharedUtilities
 /// - All id keys are lowercased (Postgres UUIDs are lowercase; Swift's aren't).
 @MainActor @Observable
 final class LibraryStore {
+    /// Offline downloads — a deleted playlist's downloads go with it.
+    weak var downloads: DownloadStore?
+
     // MARK: Server state
 
     /// Saved tracks in server (`get_user_library`) order — drives the Library list.
-    private(set) var savedTracks: [ApiUserLike] = []
+    /// Every change (a load, a save / unsave, a rollback) also updates Saved
+    /// tracks' offline downloads, wherever it happened — not only when the
+    /// Saved page is open.
+    private(set) var savedTracks: [ApiUserLike] = [] {
+        didSet {
+            downloads?.syncCollection(DownloadStore.savedSource, tracks: savedMediaList(), allowEmpty: true)
+        }
+    }
     /// Lowercased ids of every saved track — THE bookmark truth for glyphs app-wide.
     private(set) var savedTrackIds: Set<String> = []
     /// The user's own uploads (from their profile) — Library "Uploads" section.
@@ -365,6 +375,8 @@ final class LibraryStore {
         if let index { playlists.remove(at: index) }
         do {
             try await service.deletePlaylist(playlistId: playlistId)
+            // Its offline downloads go with it (tracks kept for another reason stay).
+            downloads?.setCollection(DownloadStore.playlistSource(playlistId), tracks: [], downloaded: false)
             return true
         } catch {
             debugLog("[LibraryStore] deletePlaylist: \(error)")

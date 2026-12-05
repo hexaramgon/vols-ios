@@ -84,10 +84,13 @@ final class URLAudioPlayer {
     private var segmentStart: TimeInterval = 0
     private var implausibleTicks = 0
 
-    // Next-track prefetch: download the upcoming track to a local file while the
-    // current one plays, so a skip has no download gap (and the lock screen never
-    // shows "paused" mid-buffer). Spotify-style read-ahead.
-    private var prefetchedFiles: [URL: URL] = [:]
+    // Next-track prefetch: download the upcoming tracks while the current one
+    // plays, so a skip has no download gap (and the lock screen never shows
+    // "paused" mid-buffer). Spotify-style read-ahead; finished files go
+    // straight into the played-audio cache (`AudioFileCache`) — or, for a link
+    // the cache can't key (not `volspire-media`: workspace files, older http
+    // audio), into `heldReadAhead` until it's played or dropped.
+    private var heldReadAhead: [URL: URL] = [:]
     /// The read-ahead window, nearest track first (see `readAhead`).
     private var readAheadOrder: [URL] = []
     private var prefetchTasks: [URL: URLSessionDownloadTask] = [:]
@@ -100,6 +103,10 @@ final class URLAudioPlayer {
     /// (set via `MediaPlayer.resolveMediaURL`). Downloads, the prefetch cache
     /// and `currentURL` all stay keyed by the original URL.
     var resolveRemoteURL: (@MainActor (URL) async -> URL?)?
+
+    /// A file the app keeps for a queued URL (offline downloads) — played
+    /// before the cache or the network. Never deleted or moved by the player.
+    var localFileProvider: (@MainActor (URL) -> URL?)?
 
     // MARK: - State
 
@@ -276,6 +283,7 @@ final class URLAudioPlayer {
         // controls as paused during the buffer.
         cleanup(stopEngine: false)
         currentURL = url
+        AudioFileCache.pin((currentURL.map { [$0] } ?? []) + readAheadOrder)
         shouldPlayWhenReady = true
         setBuffering(true)
         isVideoMode = Self.videoExtensions.contains(url.pathExtension.lowercased())
@@ -307,6 +315,7 @@ final class URLAudioPlayer {
     /// the rest download in order, `ReadAheadPolicy.maxConcurrent` at a time.
     func readAhead(_ urls: [URL]) {
         readAheadOrder = urls
+        AudioFileCache.pin((currentURL.map { [$0] } ?? []) + readAheadOrder)
         retainPrefetch(Set(urls))
         pumpReadAhead()
     }
@@ -331,12 +340,14 @@ final class URLAudioPlayer {
     private func prefetch(url: URL) {
         let isVideo = Self.videoExtensions.contains(url.pathExtension.lowercased())
         guard !url.isFileURL,
+              // Downloaded for offline: already on the device.
+              localFileProvider?(url) == nil,
               // A prefetched video goes straight into the played-audio cache,
               // so only cacheable (stable-URL) videos are read ahead.
               !isVideo || AudioFileCache.isCacheable(url),
               // Already on disk from an earlier play / read-ahead.
               (isVideo ? cachedVideo(for: url) == nil : AudioFileCache.file(for: url) == nil),
-              prefetchedFiles[url] == nil,
+              heldReadAhead[url] == nil,
               prefetchTasks[url] == nil,
               !prefetchResolving.contains(url),
               !videoPrefetchExtracting.contains(url)
@@ -381,11 +392,16 @@ final class URLAudioPlayer {
                 guard case let .file(local) = outcome else { return }
                 if isVideo {
                     await self.cacheVideoReadAhead(local, for: url, generation: generation)
-                } else if self.readAheadOrder.contains(url) {
-                    self.prefetchedFiles[url] = local
-                } else {
-                    // Left the window while downloading: keep it for a later play.
+                } else if AudioFileCache.isCacheable(url) {
+                    // Straight into the played-audio cache (the skip plays it
+                    // from there): a relaunch keeps it — offline mode can still
+                    // play what was read ahead before the connection dropped.
                     self.releaseDownloadedFile(local, for: url)
+                } else if self.readAheadOrder.contains(url) {
+                    // A link the cache can't key: held until it's played.
+                    self.heldReadAhead[url] = local
+                } else {
+                    try? FileManager.default.removeItem(at: local)
                 }
             }
         }
@@ -422,6 +438,21 @@ final class URLAudioPlayer {
         try? FileManager.default.removeItem(at: audio)
     }
 
+    /// Whether `url` can start with no network: downloaded for offline, held
+    /// read-ahead, the loaded track, or in the played-audio cache (a video
+    /// needs its extracted audio too).
+    func hasLocalCopy(_ url: URL) -> Bool {
+        if localFileProvider?(url) != nil { return true }
+        if heldReadAhead[url] != nil { return true }
+        // The track that's loaded now (a whole file — for a link the cache
+        // can't key, it's only ever in `tempFileURL`).
+        if url == currentURL, loadedFileURL != nil { return true }
+        if MediaPlayer.isVideoURL(url) {
+            return AudioFileCache.contains(url) && AudioFileCache.contains(url, part: .extractedAudio)
+        }
+        return AudioFileCache.contains(url)
+    }
+
     /// A cached video track: its video (display) and extracted audio (playback).
     private func cachedVideo(for url: URL) -> (video: URL, audio: URL)? {
         guard let audio = AudioFileCache.file(for: url, part: .extractedAudio),
@@ -436,9 +467,9 @@ final class URLAudioPlayer {
             task.cancel()
             prefetchTasks[url] = nil
         }
-        for (url, file) in prefetchedFiles where !keep.contains(url) {
-            releaseDownloadedFile(file, for: url)
-            prefetchedFiles[url] = nil
+        for (url, file) in heldReadAhead where !keep.contains(url) {
+            try? FileManager.default.removeItem(at: file)
+            heldReadAhead[url] = nil
         }
     }
 
@@ -603,18 +634,40 @@ private extension URLAudioPlayer {
 
 private extension URLAudioPlayer {
     func downloadAndPlay(remoteURL: URL) {
-        PerfProbe.shared.mark("audio.play", "\(remoteURL.lastPathComponent) video=\(isVideoMode) prefetched=\(prefetchedFiles[remoteURL] != nil) cached=\(AudioFileCache.file(for: remoteURL) != nil)") // PERF-PROBE (temporary)
+        PerfProbe.shared.mark("audio.play", "\(remoteURL.lastPathComponent) video=\(isVideoMode) cached=\(AudioFileCache.file(for: remoteURL) != nil)") // PERF-PROBE (temporary)
         awaitingFirstTick = true // PERF-PROBE (temporary)
-        // Prefetched while the previous track played → play the local copy now,
-        // skipping the download entirely (gapless skip).
-        if !isVideoMode, let local = prefetchedFiles.removeValue(forKey: remoteURL) {
-            tempFileURL = local // owned now, cleaned up with the rest
-            loadAndPlayAudio(fileURL: local)
+        // Downloaded for offline: the app's own file, used in place for
+        // audio (not owned here — tempFileURL stays nil, so it's never moved
+        // or deleted). A video goes through the normal whole-file path on a
+        // clone (instant on APFS), since that path extracts and then caches
+        // or deletes its file.
+        if let local = localFileProvider?(remoteURL) {
+            // Audio — or a video track saved as its audio only (offline): no
+            // video to show; the app shows the cover (`MediaPlayer.playsVideo`).
+            if !isVideoMode || !Self.videoExtensions.contains(local.pathExtension.lowercased()) {
+                isVideoMode = false
+                loadAndPlayAudio(fileURL: local)
+                return
+            }
+            let clone = FileManager.default.temporaryDirectory
+                .appendingPathComponent("download-\(UUID().uuidString)")
+                .appendingPathExtension(local.pathExtension)
+            if (try? FileManager.default.copyItem(at: local, to: clone)) != nil {
+                Task { await self.playDownloadedFile(clone, for: remoteURL) }
+                return
+            }
+        }
+        // Read ahead for a link the cache can't key: the held file, owned
+        // now (cleaned up with the rest).
+        if !isVideoMode, let held = heldReadAhead.removeValue(forKey: remoteURL) {
+            tempFileURL = held
+            loadAndPlayAudio(fileURL: held)
             return
         }
-        // Played before (Previous, replay, repeat-all, a re-tap) → straight from
-        // the played-audio cache: no link signing, no download. Not owned here
-        // (tempFileURL stays nil), so cleanup leaves it in place.
+        // Read ahead or played before (a skip, Previous, replay, repeat-all,
+        // a re-tap) → straight from the played-audio cache: no link signing,
+        // no download. Not owned here (tempFileURL stays nil), so cleanup
+        // leaves it in place.
         if !isVideoMode, let cached = AudioFileCache.file(for: remoteURL) {
             loadAndPlayAudio(fileURL: cached)
             return
@@ -664,26 +717,32 @@ private extension URLAudioPlayer {
                 case let .failed(reason):
                     self.fail(reason)
                 case let .file(dest):
-                    self.tempFileURL = dest
-                    if self.isVideoMode {
-                        self.setupVideoDisplay(fileURL: dest)
-                        do {
-                            let audioURL = try await self.extractAudioTrack(from: dest)
-                            guard self.currentURL == remoteURL else { return }
-                            self.extractedAudioURL = audioURL
-                            self.loadAndPlayAudio(fileURL: audioURL)
-                        } catch {
-                            guard self.currentURL == remoteURL else { return }
-                            self.fail("Audio extraction failed – \(error)")
-                        }
-                    } else {
-                        self.loadAndPlayAudio(fileURL: dest)
-                    }
+                    await self.playDownloadedFile(dest, for: remoteURL)
                 }
             }
         }
         task.resume()
         downloadTask = task
+    }
+
+    /// A whole file the player owns (`tempFileURL`): audio plays as-is; a
+    /// video shows while its extracted audio plays.
+    func playDownloadedFile(_ dest: URL, for remoteURL: URL) async {
+        tempFileURL = dest
+        if isVideoMode {
+            setupVideoDisplay(fileURL: dest)
+            do {
+                let audioURL = try await extractAudioTrack(from: dest)
+                guard currentURL == remoteURL else { return }
+                extractedAudioURL = audioURL
+                loadAndPlayAudio(fileURL: audioURL)
+            } catch {
+                guard currentURL == remoteURL else { return }
+                fail("Audio extraction failed – \(error)")
+            }
+        } else {
+            loadAndPlayAudio(fileURL: dest)
+        }
     }
 
     func loadAndPlayAudio(fileURL: URL) {
@@ -707,6 +766,15 @@ private extension URLAudioPlayer {
         }
 
         loadedFileURL = fileURL
+        // It decodes: into the played-audio cache now, not when the player
+        // moves on — so a closed app doesn't lose it (offline mode plays it
+        // after a relaunch). A same-volume move; the open file keeps playing.
+        if !isVideoMode, fileURL == tempFileURL, let currentURL,
+           AudioFileCache.adopt(fileURL, for: currentURL),
+           let cached = AudioFileCache.file(for: currentURL) {
+            tempFileURL = nil
+            loadedFileURL = cached
+        }
         pausedAtTime = nil
         seekedWhilePaused = false
         duration = akPlayer.duration
@@ -1331,10 +1399,11 @@ private extension URLAudioPlayer {
         if stopEngine {
             // First, so a cancelled download finishing can't start the next one.
             readAheadOrder = []
+            AudioFileCache.pin((currentURL.map { [$0] } ?? []) + readAheadOrder)
             prefetchTasks.values.forEach { $0.cancel() }
             prefetchTasks.removeAll()
-            for (url, file) in prefetchedFiles { releaseDownloadedFile(file, for: url) }
-            prefetchedFiles.removeAll()
+            for file in heldReadAhead.values { try? FileManager.default.removeItem(at: file) }
+            heldReadAhead.removeAll()
         }
         setBuffering(false)
         shouldPlayWhenReady = true
@@ -1366,6 +1435,7 @@ private extension URLAudioPlayer {
         }
 
         currentURL = nil
+        AudioFileCache.pin((currentURL.map { [$0] } ?? []) + readAheadOrder)
         loadedFileURL = nil
         pendingStartTime = nil
         trustPosition(nil)

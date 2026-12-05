@@ -4,7 +4,8 @@
 //
 //  A folder's live public link, as a card under the folder's details (from
 //  web `PublicLinkCard`, folder-view.tsx): a globe on the accent — a live
-//  link is a "connected" state — what it means, then Manage for the owner
+//  link is a "connected" state (a lock when it has a password) — "Public
+//  link", "· Password required" if set, then Manage for the owner
 //  (opens FolderShareLinkSheet, which has Copy) or Copy for everyone else.
 //
 
@@ -24,14 +25,15 @@ struct PublicLinkCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            LucideIcon(.globe, .md)
+            LucideIcon(link.hasPassword ? .lock : .globe, .md)
                 .foregroundStyle(Color.vOnColor)
                 .frame(width: 36, height: 36)
                 .background(Color.vAccent, in: Circle())
 
-            Text("Anyone with the link can listen")
-                .font(.appFootnoteMedium)
+            // Short: "Public link · Password required" (the sheet explains it).
+            Text("Public link\(Text(link.hasPassword ? " · Password required" : "").foregroundStyle(Color.vText3))")
                 .foregroundStyle(Color.vText)
+                .font(.appFootnoteMedium)
                 .lineLimit(1)
                 .minimumScaleFactor(0.9)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -25,7 +25,7 @@ struct HomeSectionHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text(title)
+            Text(title.titleCased)
                 .font(.appFont.sectionTitle)
                 .foregroundStyle(Color.vText)
                 .lineLimit(1)
@@ -56,7 +56,7 @@ struct PillLinkButton: View {
                     // Down to expand, flipped up to collapse.
                     LucideIcon(.chevronDown, .sm).rotationEffect(.degrees(chevronRotation > 0 ? 0 : 180))
                 }
-                Text(title).lineLimit(1)
+                Text(title.titleCased).lineLimit(1)
                 if let trailingIcon { LucideIcon(trailingIcon, .sm) }
             }
             // `CapsuleButtonLabel`'s secondary anatomy, so it matches exactly.
@@ -108,6 +108,7 @@ struct ChartRow: View {
                         .frame(width: 44, height: 44)
                         .playingCoverOverlay(active: isActive, playing: isPlaying, cornerRadius: 8)
                         .coverShadow()
+                        .downloadBadge(track.id)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {

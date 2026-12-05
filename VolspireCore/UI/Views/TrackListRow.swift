@@ -23,6 +23,8 @@ struct TrackListRow<Accessory: View>: View {
     private let horizontalPadding: CGFloat
     private let onTap: () -> Void
     private let accessory: Accessory
+    /// Shows the "downloaded" badge on the artwork when this track is.
+    private let trackId: String?
 
     init(
         artwork: Artwork,
@@ -31,9 +33,11 @@ struct TrackListRow<Accessory: View>: View {
         activity: MediaActivity? = nil,
         artworkSize: CGFloat = 50,
         horizontalPadding: CGFloat = 0,
+        trackId: String? = nil,
         onTap: @escaping () -> Void,
         @ViewBuilder accessory: () -> Accessory
     ) {
+        self.trackId = trackId
         self.artwork = artwork
         self.title = title
         self.subtitle = subtitle
@@ -64,6 +68,8 @@ struct TrackListRow<Accessory: View>: View {
                         .clipShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
                     }
                 }
+                // After the playing shade, so it never dims the pin.
+                .downloadBadge(trackId)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

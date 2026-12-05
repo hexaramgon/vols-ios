@@ -24,6 +24,8 @@ struct LibraryScreen: View {
     @Environment(PlayerController.self) var playerController
     @Environment(FeedStore.self) var feedStore
     @Environment(LibraryStore.self) var libraryStore
+    @Environment(DownloadStore.self) var downloads
+    @State private var network = NetworkMonitor.shared
 
     @State var viewModel = LibraryScreenViewModel()
     @State private var playlistsVM = PlaylistsViewModel()
@@ -248,7 +250,14 @@ extension LibraryScreen {
     private var playlistsSection: some View {
         let items = crateItems
         let loading = libraryStore.loadState != .loaded || libraryStore.playlistsLoadState != .loaded
-        if libraryFailed && items.isEmpty {
+        if !network.isOnline && items.isEmpty && !loading {
+            // Offline with nothing saved: say how to get music here.
+            HomeEmpty(title: "Nothing saved for offline",
+                      message: "Save a playlist or track for offline and it'll be here without a connection.") {
+                GhostListRows()
+            }
+            .padding(.horizontal, pad)
+        } else if libraryFailed && items.isEmpty {
             // Offline / load failure with nothing to show — never "empty".
             LoadErrorView(icon: .library, title: "Couldn't load your library") {
                 Task { await refresh() }
@@ -329,7 +338,10 @@ extension LibraryScreen {
     private var crateItems: [CrateItem] {
         var items: [CrateItem] = []
         let saved = savedMedia
-        if !saved.isEmpty {
+        // Offline, a playlist shows only if it has tracks saved for offline
+        // (Saved tracks too) — recently played copies don't count.
+        let offline = !network.isOnline
+        if !saved.isEmpty, !offline || saved.contains(where: { downloads.isDownloaded(trackId: $0.id.value) }) {
             let blurb = "Every track you've saved, all in one place."
             items.append(CrateItem(id: "saved", title: "Saved tracks",
                                    caption: playlistCaption(tracks: saved.count, date: nil), sleeve: .saved) {
@@ -337,7 +349,21 @@ extension LibraryScreen {
                                     showSave: false, compactHeader: true, savedTracks: true)
             })
         }
-        for p in libraryStore.playlists {
+        // Offline downloads: built from the device's own index, so it opens
+        // (and plays) with no connection.
+        let downloaded = downloads.downloadedMedia
+        if !downloaded.isEmpty {
+            items.append(CrateItem(id: "downloads", title: "Offline",
+                                   caption: playlistCaption(tracks: downloaded.count, date: nil), sleeve: .downloads) {
+                router.navigateToMedia(
+                    items: downloads.downloadedMedia,
+                    listMeta: .init(artwork: nil, title: "Offline", subtitle: "On this device. Plays without a connection."),
+                    showSave: false
+                )
+            })
+        }
+        for p in libraryStore.playlists
+        where !offline || !downloads.offlineMedia(for: DownloadStore.playlistSource(p.playlistId)).isEmpty {
             items.append(CrateItem(id: p.playlistId, title: p.title,
                                    caption: playlistCaption(tracks: p.trackCount, date: p.updatedAt ?? p.createdAt),
                                    sleeve: .playlist(id: p.playlistId, cover: libraryStore.playlistCover(p.coverUrl)),
@@ -446,6 +472,7 @@ extension LibraryScreen {
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, t in
                     ChartRow(track: t, index: i, isActive: isActive(t), isPlaying: isPlaying) { handleTap(t, in: tracks) }
+                        .offlineAvailability(t.audioURL)
                         .staggeredAppear(i, in: "library.\(title)")
                 }
             }
@@ -488,6 +515,7 @@ extension LibraryScreen {
 struct CrateItem: Identifiable {
     enum Sleeve {
         case saved
+        case downloads
         case playlist(id: String, cover: URL?)
     }
 
@@ -511,6 +539,8 @@ private struct CrateSleeve: View {
         switch item.sleeve {
         case .saved:
             SavedSleeve()
+        case .downloads:
+            OfflineSleeve()
         case let .playlist(_, cover):
             if let cover {
                 ArtworkView(.webImage(cover), cornerRadius: 0)

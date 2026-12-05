@@ -158,7 +158,8 @@ struct ReviewOptionsSheet: View {
             SheetHeader(
                 icon: .star,
                 title: review.reviewer?.username ?? "Review",
-                subtitle: bodyText ?? review.rating.map { "\(Int($0.rounded())) out of 5 stars" }
+                subtitle: bodyText ?? review.rating.map { "\(Int($0.rounded())) out of 5 stars" },
+                titleCase: false
             ) { dismiss() }
 
             VStack(spacing: 0) {

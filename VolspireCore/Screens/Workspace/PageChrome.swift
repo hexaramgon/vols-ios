@@ -202,7 +202,7 @@ struct HeroCapsuleButton: View {
                 } else {
                     LucideIcon(icon, .md)
                 }
-                Text(title).font(.appSubheadlineSemibold)
+                Text(title.titleCased).font(.appSubheadlineSemibold)
             }
             .foregroundStyle(primary ? Color.vOnInverse : Color.vControlLabel)
             .padding(.horizontal, compact ? 14 : 18)
@@ -312,10 +312,11 @@ struct StatCount: View {
 /// The app's one capsule-button anatomy — icon + label, 36pt, footnote
 /// semibold. Primary = ink fill ("+ New", Edit Profile, Play); secondary =
 /// the control fill (Share Profile, Add tracks); accent = the send blue
-/// (Collab). Workspace, Profile and the
+/// (Collab); danger = soft red (a destructive action that still has a
+/// confirm, like Remove password). Workspace, Profile and the
 /// playlist page all draw their buttons with it, so they match.
 struct CapsuleButtonLabel: View {
-    enum Style { case primary, secondary, muted, accent }
+    enum Style { case primary, secondary, muted, accent, danger }
 
     var icon: LucideIcon.Name?
     let title: String
@@ -339,7 +340,7 @@ struct CapsuleButtonLabel: View {
     var body: some View {
         HStack(spacing: spacing) {
             if let icon { LucideIcon(icon, iconSize) }
-            Text(title).lineLimit(1)
+            Text(title.titleCased).lineLimit(1)
             if let trailingIcon { LucideIcon(trailingIcon, .xs).opacity(0.6) }
         }
         .font(font)
@@ -359,6 +360,7 @@ extension CapsuleButtonLabel.Style {
         case .secondary: Color.vText
         case .muted: Color.vText2
         case .accent: Color.vOnColor
+        case .danger: Color.vError
         }
     }
 
@@ -367,6 +369,7 @@ extension CapsuleButtonLabel.Style {
         case .primary: Color.vInverse
         case .secondary, .muted: Color.vControl
         case .accent: Color.vAccent
+        case .danger: Color.vError.opacity(0.12)
         }
     }
 }

@@ -360,7 +360,22 @@ struct NowPlayingCommentsPanel: View {
                             .foregroundStyle(ink.opacity(0.7))
                     }
                     .buttonStyle(.plain)
-                    if let ts = comment.timestampSeconds {
+                    let onShownVersion = FileVersionRules.isCommentOnVersion(comment.versionNo, current: model.currentVersionNo)
+                    if !onShownVersion, let versionNo = comment.versionNo {
+                        Text("On \(FileVersionRules.label(versionNo))")
+                            .font(.appCaption2Semibold)
+                            .foregroundStyle(ink.opacity(0.7))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(ink.opacity(0.1), in: Capsule())
+                    }
+                    if let ts = comment.timestampSeconds, !onShownVersion {
+                        // An older version's moment: shown, not seekable.
+                        Text(ts.asTimeString(style: .positional))
+                            .font(.appCaption2Semibold)
+                            .monospacedDigit()
+                            .foregroundStyle(ink.opacity(0.5))
+                    } else if let ts = comment.timestampSeconds {
                         Button { controller.seek(to: ts) } label: {
                             Text(ts.asTimeString(style: .positional))
                                 .font(.appCaption2Semibold)
@@ -477,7 +492,8 @@ private struct CommentOptionsSheet: View {
             SheetHeader(
                 icon: .messageCircle,
                 title: comment.user.username ?? "Comment",
-                subtitle: comment.content
+                subtitle: comment.content,
+                titleCase: false
             ) { dismiss() }
 
             VStack(spacing: 0) {

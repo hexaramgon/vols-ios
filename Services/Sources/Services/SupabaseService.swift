@@ -575,8 +575,11 @@ public final class SupabaseService: Sendable {
     }
 
     /// A single playlist with its ordered tracks (`get_playlist`).
+    /// Always fetched fresh (edits show at once), but the last copy is kept:
+    /// offline, the playlist still opens from it (`cachedRpc`'s stale
+    /// fallback, mirrored to disk so it survives a relaunch).
     public func getPlaylist(playlistId: String) async throws -> ApiPlaylistDetail {
-        return try await performRpc("get_playlist", params: ["p_playlist_id": playlistId])
+        return try await cachedRpc("get_playlist", params: ["p_playlist_id": playlistId], ttl: 0)
     }
 
     /// Creates a playlist (`create_playlist`).
@@ -613,7 +616,7 @@ public final class SupabaseService: Sendable {
             params["p_cover_url"] = coverUrl
         }
         try await executeRpc("update_playlist", params: params)
-        await invalidatePlaylists()
+        await invalidatePlaylists(playlistId: playlistId)
     }
 
     /// Uploads a playlist cover to the public `post-uploads` bucket and returns its public URL.
@@ -636,19 +639,19 @@ public final class SupabaseService: Sendable {
     /// Deletes a playlist (`delete_playlist`).
     public func deletePlaylist(playlistId: String) async throws {
         try await executeRpc("delete_playlist", params: ["p_playlist_id": playlistId])
-        await invalidatePlaylists()
+        await invalidatePlaylists(playlistId: playlistId)
     }
 
     /// Adds a track to a playlist (`add_track_to_playlist`).
     public func addTrackToPlaylist(playlistId: String, trackId: String) async throws {
         try await executeRpc("add_track_to_playlist", params: ["p_playlist_id": playlistId, "p_track_id": trackId])
-        await invalidatePlaylists(trackId: trackId)
+        await invalidatePlaylists(trackId: trackId, playlistId: playlistId)
     }
 
     /// Removes a track from a playlist (`remove_track_from_playlist`).
     public func removeTrackFromPlaylist(playlistId: String, trackId: String) async throws {
         try await executeRpc("remove_track_from_playlist", params: ["p_playlist_id": playlistId, "p_track_id": trackId])
-        await invalidatePlaylists(trackId: trackId)
+        await invalidatePlaylists(trackId: trackId, playlistId: playlistId)
     }
 
     /// Ids of the caller's playlists that already contain the given track
@@ -658,8 +661,13 @@ public final class SupabaseService: Sendable {
     }
 
     /// Drops the playlist caches — call after any playlist mutation.
-    public func invalidatePlaylists(trackId: String? = nil) async {
+    public func invalidatePlaylists(trackId: String? = nil, playlistId: String? = nil) async {
         await cache.remove(APICache.key("get_user_playlists"))
+        // The page too: a reload right after an edit must not reuse (or join
+        // an in-flight fetch of) the list from before it.
+        if let playlistId {
+            await cache.remove(APICache.key("get_playlist", params: ["p_playlist_id": playlistId]))
+        }
         if let trackId {
             await cache.remove(APICache.key("get_playlists_for_track", params: ["p_track_id": trackId]))
         } else {
@@ -714,23 +722,34 @@ public final class SupabaseService: Sendable {
     }
 
     /// Creates the folder's public link — or a fresh one, revoking the old.
-    public func createFolderShareLink(folderId: String, allowDownloads: Bool, expiresInDays: Int?) async throws -> ApiFolderShareLink {
+    /// `password` (nil = none) is checked server-side (`invalid_password`);
+    /// `keepPassword` carries the current link's password over to the new one
+    /// (Make new link — the password itself is never known client-side).
+    public func createFolderShareLink(folderId: String, allowDownloads: Bool, expiresInDays: Int?,
+                                      password: String? = nil, keepPassword: Bool = false) async throws -> ApiFolderShareLink {
         try await performRpc("create_folder_share_link", params: [
             "p_folder_id": folderId,
             "p_allow_downloads": allowDownloads,
             "p_expires_in_days": expiresInDays ?? NSNull(),
+            "p_password": password ?? NSNull(),
+            "p_keep_password": keepPassword,
         ])
     }
 
     /// Changes the active link's options (nil = unchanged; `clearExpiry` =
-    /// never expires; `expiresInDays` counts from now).
+    /// never expires; `expiresInDays` counts from now). `password` sets or
+    /// changes the password, `clearPassword` removes it — either signs out
+    /// everyone who unlocked the link.
     public func updateFolderShareLink(folderId: String, allowDownloads: Bool? = nil, expiresInDays: Int? = nil,
-                                      clearExpiry: Bool = false) async throws -> ApiFolderShareLink {
+                                      clearExpiry: Bool = false, password: String? = nil,
+                                      clearPassword: Bool = false) async throws -> ApiFolderShareLink {
         try await performRpc("update_folder_share_link", params: [
             "p_folder_id": folderId,
             "p_allow_downloads": allowDownloads ?? NSNull(),
             "p_expires_in_days": expiresInDays ?? NSNull(),
             "p_clear_expiry": clearExpiry,
+            "p_password": password ?? NSNull(),
+            "p_clear_password": clearPassword,
         ])
     }
 
@@ -942,11 +961,12 @@ public final class SupabaseService: Sendable {
     /// re-uploading a name 409'd), and the `files` bucket is private anyway —
     /// the bare path is stored and signed at display time, while the display
     /// name lives in metadata.
-    public func uploadFile(folderId: String, fileName: String, fileData: Data, fileType: String) async throws {
+    /// Streams `fileURL` from disk — never the whole file in memory.
+    public func uploadFile(folderId: String, fileName: String, fileURL: URL, fileType: String) async throws {
         let storagePath = try await uploadToStorage(
             .files,
             path: "\(folderId)/\(UUID().uuidString.lowercased()).\(Self.safeStorageExt(fileName))",
-            data: fileData,
+            fileURL: fileURL,
             contentType: fileType
         )
 
@@ -955,7 +975,7 @@ public final class SupabaseService: Sendable {
             "p_name": fileName,
             "p_file_url": storagePath,
             "p_file_type": fileType,
-            "p_file_size": fileData.count,
+            "p_file_size": Self.fileSize(fileURL),
             "p_timespan": nil
         ]
         try await executeRpc("upload_file_metadata", params: params as [String: Any])
@@ -996,6 +1016,111 @@ public final class SupabaseService: Sendable {
     public func saveTrack(trackId: String) async throws {
         try await executeRpc("save_track", params: ["p_track_id": trackId])
         await cache.remove(APICache.key("get_user_library", params: nil))
+    }
+
+    // MARK: - Rename (workspace)
+
+    private struct RenamedFile: Decodable { let fileId: String; let name: String }
+
+    /// Renames a workspace file (`rename_file`). `name` is WITHOUT the
+    /// extension — the server keeps the file's current one. Returns the new
+    /// full name.
+    @discardableResult
+    public func renameFile(fileId: String, folderId: String, name: String) async throws -> String {
+        let result: RenamedFile = try await performRpc("rename_file", params: ["p_file_id": fileId, "p_name": name])
+        await invalidateFolderFilesCache(folderId: folderId)
+        return result.name
+    }
+
+    // MARK: - File versions (workspace)
+
+    /// A workspace file's version history, newest first (`get_file_versions`).
+    /// Uncached: it's opened on demand and must show a change at once.
+    public func getFileVersions(fileId: String) async throws -> [ApiFileVersion] {
+        try await performRpc("get_file_versions", params: ["p_file_id": fileId])
+    }
+
+    /// Uploads `fileURL` (streamed from disk) as the next version of a workspace file — bytes to
+    /// `files/<folder>/<file>/<uuid>.<ext>`, then `add_file_version` (same
+    /// flow as the web). If the RPC refuses (the 10-version cap, lost access)
+    /// the just-uploaded object is removed so it doesn't linger unreferenced.
+    @discardableResult
+    public func uploadFileVersion(
+        folderId: String,
+        fileId: String,
+        fileName: String,
+        /// Streamed from disk — never the whole file in memory.
+        fileURL: URL,
+        fileType: String,
+        note: String? = nil
+    ) async throws -> ApiFileVersionChange {
+        let path = FileVersionRules.storagePath(
+            folderId: folderId, fileId: fileId,
+            uploadId: UUID().uuidString, ext: Self.safeStorageExt(fileName)
+        )
+        _ = try await uploadToStorage(.files, path: path, fileURL: fileURL, contentType: fileType)
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let params: [String: Any?] = [
+            "p_file_id": fileId,
+            "p_name": fileName,
+            "p_file_url": path,
+            "p_file_type": fileType,
+            "p_file_size": Self.fileSize(fileURL),
+            "p_timespan": nil,
+            "p_note": (trimmed?.isEmpty ?? true) ? nil : trimmed
+        ]
+        do {
+            let change: ApiFileVersionChange = try await performRpc("add_file_version", params: params as [String: Any])
+            await invalidateFileVersionCaches(folderId: folderId, fileId: fileId)
+            return change
+        } catch {
+            // Only when the server clearly refused the version: after a
+            // timeout / dropped connection / cancellation it may have saved
+            // it, and deleting the upload would leave the new current
+            // version pointing at a missing file for everyone.
+            if Self.isRefusal(error) {
+                _ = try? await client.storage.from(StorageBucket.files.rawValue).remove(paths: [path])
+            }
+            throw error
+        }
+    }
+
+    /// The server answered "no" (a `raise exception` / constraint, or a 4xx) —
+    /// as opposed to no answer at all, where the write may have happened.
+    static func isRefusal(_ error: Error) -> Bool {
+        guard !error.isCancellation, let error = error as? SupabaseError else { return false }
+        switch error {
+        case .database, .clientError, .unauthorized, .notFound: return true
+        default: return false
+        }
+    }
+
+    /// Copies an old version back on top as a NEW version (history only grows).
+    @discardableResult
+    public func restoreFileVersion(versionId: String, folderId: String, fileId: String) async throws -> ApiFileVersionChange {
+        let change: ApiFileVersionChange = try await performRpc("restore_file_version", params: ["p_version_id": versionId])
+        await invalidateFileVersionCaches(folderId: folderId, fileId: fileId)
+        return change
+    }
+
+    /// Deletes one version and the comments left on it. Removes the storage
+    /// object when nothing references it any more (best effort — the bucket's
+    /// delete policy decides; an unremoved object is only unreferenced bytes).
+    @discardableResult
+    public func deleteFileVersion(versionId: String, folderId: String, fileId: String) async throws -> ApiFileVersionDelete {
+        let result: ApiFileVersionDelete = try await performRpc("delete_file_version", params: ["p_version_id": versionId])
+        if result.pathOrphaned, !result.path.hasPrefix("http") {
+            _ = try? await client.storage.from(StorageBucket.files.rawValue).remove(paths: [result.path])
+        }
+        await invalidateFileVersionCaches(folderId: folderId, fileId: fileId)
+        return result
+    }
+
+    /// The folder list mirrors the latest version and comments are tagged by
+    /// version, so both caches go stale on any version change.
+    private func invalidateFileVersionCaches(folderId: String, fileId: String) async {
+        await invalidateFolderFilesCache(folderId: folderId)
+        await cache.remove(APICache.key("get_file_comments", params: ["p_file_id": fileId]))
     }
 
     /// Deletes a file via Supabase RPC function
@@ -1559,6 +1684,40 @@ public final class SupabaseService: Sendable {
             .from(bucket)
             .upload(path, data: data, options: .init(contentType: contentType, upsert: upsert))
         return path
+    }
+
+    /// Streams `fileURL` to `bucket/path` (a signed upload link + a file
+    /// upload task): the bytes go from disk to the socket, never into memory —
+    /// the SDK's `upload(_:fileURL:)` builds its whole multipart body in RAM.
+    private func uploadToStorage(
+        _ bucket: StorageBucket,
+        path: String,
+        fileURL: URL,
+        contentType: String? = nil
+    ) async throws -> String {
+        guard Self.fileSize(fileURL) <= bucket.maxUploadBytes else {
+            throw SupabaseError.fileTooLarge(maxBytes: bucket.maxUploadBytes)
+        }
+        let signed = try await signedUploadURL(bucket: bucket.rawValue, path: path)
+        var request = URLRequest(url: signed)
+        request.httpMethod = "PUT"
+        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        do {
+            let (_, response) = try await URLSession.shared.upload(for: request, fromFile: fileURL)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw SupabaseError.clientError((response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+        } catch let error as SupabaseError {
+            throw error
+        } catch {
+            throw mapError(error)
+        }
+        return path
+    }
+
+    /// A file's size on disk (0 if it can't be read).
+    static func fileSize(_ url: URL) -> Int {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
     }
 
     /// Same extension → MIME mapping the SDK uses for its uploads.

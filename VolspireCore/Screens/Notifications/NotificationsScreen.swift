@@ -159,7 +159,7 @@ struct NotificationsScreen: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title)
+        Text(title.titleCased)
             .font(.appLabel)
             .foregroundStyle(Color.vText3)
             .frame(maxWidth: .infinity, alignment: .leading)

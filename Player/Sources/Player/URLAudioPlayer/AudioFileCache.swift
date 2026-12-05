@@ -16,6 +16,7 @@
 
 import CryptoKit
 import Foundation
+import Synchronization
 
 enum AudioFileCache {
     /// Same scheme as `StorageService.trackMediaScheme` (Player can't import Services).
@@ -46,6 +47,12 @@ enum AudioFileCache {
         return file
     }
 
+    /// Whether a copy of `url` is on disk — without marking it used (asking
+    /// "can this play offline?" for a whole list mustn't reorder the LRU).
+    static func contains(_ url: URL, part: Part = .whole) -> Bool {
+        isCacheable(url) && FileManager.default.fileExists(atPath: path(for: url, part: part).path)
+    }
+
     /// Takes ownership of a fully downloaded `file` for `url` (moves it in).
     /// Returns false when it didn't — the caller still owns and deletes it.
     @discardableResult
@@ -69,6 +76,20 @@ enum AudioFileCache {
         trimInBackground()
         return true
     }
+
+    /// The playing track and the read-ahead window: trimming never deletes
+    /// these (replay, repeat-one and a route-change reload reopen the playing
+    /// file from disk; a skip plays the read-ahead from here).
+    static func pin(_ urls: [URL]) {
+        let paths = Set(urls.filter(isCacheable).flatMap { url in
+            // File names (unique hashes in one folder): a listing's paths can
+            // differ in form (/private/var vs /var) from built ones.
+            [path(for: url, part: .whole).lastPathComponent, path(for: url, part: .extractedAudio).lastPathComponent]
+        })
+        pinned.withLock { $0 = paths }
+    }
+
+    private static let pinned = Mutex<Set<String>>([])
 
     /// Drops both cached parts for `url` (a copy that failed to play).
     static func remove(_ url: URL) {
@@ -105,8 +126,9 @@ enum AudioFileCache {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
     }
 
-    /// Deletes least-recently-used files until the cache fits `maxBytes`.
-    /// The file just adopted or played is the newest, so it goes last.
+    /// Deletes least-recently-used files until the cache fits `maxBytes`,
+    /// never the pinned ones (see `pin`) — the cache may sit over its cap
+    /// while they're in use.
     private static func trimInBackground() {
         Task.detached(priority: .utility) {
             let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
@@ -120,7 +142,8 @@ enum AudioFileCache {
             var total = entries.reduce(Int64(0)) { $0 + $1.1 }
             guard total > maxBytes else { return }
             entries.sort { $0.2 < $1.2 }
-            for (file, size, _) in entries where total > maxBytes {
+            let keep = pinned.withLock { $0 }
+            for (file, size, _) in entries where total > maxBytes && !keep.contains(file.lastPathComponent) {
                 try? FileManager.default.removeItem(at: file)
                 total -= size
             }

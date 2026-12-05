@@ -36,6 +36,10 @@ struct FolderContentsScreen: View {
     /// Downloaded and waiting for the options sheet to close, then handed to
     /// the track upload flow.
     @State private var pendingTrackPrefill: TrackFilePrefill?
+    /// A version action picked in the file's options sheet — run once the
+    /// sheet has gone (one sheet at a time).
+    @State private var pendingVersionAction: (kind: VersionAction, file: ApiFolderFile)?
+    private enum VersionAction { case upload, history, rename }
     /// From Activity: the item to scroll to + highlight once the files load.
     private let highlight: FolderHighlight?
     /// The row currently lit (fades out after a moment, like a comment).
@@ -107,7 +111,52 @@ struct FolderContentsScreen: View {
                 NotificationCenter.default.post(name: .openNewPost, object: "track",
                                                 userInfo: ["trackPrefill": prefill])
             }
+            if let pending = pendingVersionAction {
+                pendingVersionAction = nil
+                switch pending.kind {
+                case .upload: viewModel.startNewVersion(pending.file)
+                case .rename: viewModel.startRename(pending.file)
+                case .history:
+                    viewModel.versions = []
+                    viewModel.versionsFile = pending.file
+                }
+            }
         }) { file in fileOptionsSheet(file) }
+        // Rename: the native alert with a text field — the name without its
+        // extension (the server keeps it), pre-filled.
+        .alert("Rename File", isPresented: Binding(
+            get: { viewModel.renameTarget != nil },
+            set: { if !$0 { viewModel.renameTarget = nil } }
+        )) {
+            TextField("Name", text: $viewModel.renameText)
+            Button("Cancel", role: .cancel) { viewModel.renameTarget = nil }
+            Button("Save") { Task { await viewModel.commitRename() } }
+        } message: {
+            if let ext = viewModel.renameTarget.flatMap({ FileNameRules.fileExtension($0.name) }) {
+                Text("Downloads keep the .\(ext) extension.")
+            }
+        }
+        .sheet(item: $viewModel.versionsFile) { file in
+            FileVersionsSheet(viewModel: viewModel, fileId: file.fileId) { viewModel.versionsFile = nil }
+        }
+        // A second importer can't share a view with the folder upload one
+        // (SwiftUI honours one per view), so it rides on a background.
+        .background {
+            Color.clear.fileImporter(
+                isPresented: $viewModel.showVersionPicker,
+                allowedContentTypes: [.audio],
+                allowsMultipleSelection: false
+            ) { result in
+                guard case let .success(urls) = result, let url = urls.first,
+                      let target = viewModel.versionUploadTarget else { return }
+                viewModel.versionUploadTarget = nil
+                Task { viewModel.pendingVersion = await viewModel.preparePickedVersion(url: url, for: target) }
+            }
+        }
+        // Picked → "What changed?" → upload (web: NewVersionModal).
+        .sheet(item: $viewModel.pendingVersion) { pending in
+            NewVersionSheet(viewModel: viewModel, pending: pending) { viewModel.pendingVersion = nil }
+        }
         .sheet(item: $packForOptions, onDismiss: confirmPackRemoval) { pack in packOptionsSheet(pack) }
         .sheet(isPresented: $viewModel.showOptions, onDismiss: {
             sheetConfirm = nil
@@ -188,17 +237,8 @@ private extension FolderContentsScreen {
         .padding(.top, Self.backTitleBandHeight + 20)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .top) {
-            // The wash from the top of the screen (behind the status bar and
-            // band) down past the hero, stretching on overscroll.
-            GeometryReader { geo in
-                let stretch = max(0, geo.frame(in: .scrollView).minY)
-                FolderPalette.wash(name: viewModel.folderName)
-                    .frame(height: 320 + Self.backTitleBandHeight + stretch)
-                    .offset(y: -stretch)
-            }
-            .allowsHitTesting(false)
-        }
+        // No colour wash behind the hero (2026-12, web parity): the folder's
+        // art carries its colour; the page stays the plain canvas.
     }
 
     /// Up to 5 overlapping member avatars + "N members", "N items", "Created …".
@@ -338,8 +378,14 @@ private extension FolderContentsScreen {
             .animation(.easeInOut(duration: 0.2), value: viewModel.pendingUploads)
             .animation(.easeInOut(duration: 0.2), value: viewModel.actionError)
             .animation(.easeInOut(duration: 0.2), value: viewModel.filter)
+            // Rows added, deleted or reordered fade and slide into place
+            // (Android's animateItem) instead of jumping.
+            .animation(.smooth(duration: 0.3), value: rowKeys)
         }
     }
+
+    /// The listed rows' identities, so only membership / order changes animate.
+    var rowKeys: [String] { viewModel.files.map(\.id) + viewModel.packs.map(\.id) }
 
     var filterChips: some View {
         ScrollView(.horizontal) {
@@ -471,6 +517,8 @@ private extension FolderContentsScreen {
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
         .onTapGesture { play(file) }
+        // Offline: only what's on the device plays (folder files never are).
+        .offlineAvailability(playItem(for: file)?.audioURL)
         .id(file.id)
     }
 
@@ -514,6 +562,29 @@ private extension FolderContentsScreen {
 
             Spacer(minLength: 8)
 
+            // Only once there's history — a lone v1 is noise. Centred beside
+            // the "…"; tapping it opens the history (web parity), the rest of
+            // the row still opens the file.
+            if let versionNo = file.versionNo, (file.versionCount ?? 1) > 1 {
+                HStack(spacing: 5) {
+                    LucideIcon(.layers, .sm)
+                    Text(FileVersionRules.label(versionNo))
+                        .font(.appFootnote.weight(.semibold))
+                }
+                .foregroundStyle(Color.vOnInverse)
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .background(Color.vInverse, in: Capsule())
+                .fixedSize()
+                .minimumHitArea(for: 30)
+                .onTapGesture {
+                    viewModel.versions = []
+                    viewModel.versionsFile = file
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Version \(versionNo), version history")
+            }
+
             rowMenuButton(file)
         }
         .padding(.leading, 6)
@@ -523,6 +594,8 @@ private extension FolderContentsScreen {
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
         .onTapGesture { open(file) }
+        // Offline: only what's on the device plays (folder files never are).
+        .offlineAvailability(playItem(for: file)?.audioURL)
         .id(file.id)
     }
 
@@ -618,7 +691,7 @@ private extension FolderContentsScreen {
     func packOptionsSheet(_ pack: ApiFolderPack) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(icon: .package, title: pack.name ?? "Pack",
-                        subtitle: pack.creator?.username.map { "@\($0)" }) { packForOptions = nil }
+                        subtitle: pack.creator?.username.map { "@\($0)" }, titleCase: false) { packForOptions = nil }
             VStack(spacing: 0) {
                 if let api = pack.asMarketplacePack {
                     OptionSheetRow(icon: .externalLink, title: "Open pack") {
@@ -705,7 +778,7 @@ private extension FolderContentsScreen {
         if viewModel.isAudio(file), let audio = file.fileUrl.flatMap({ URL(string: $0) }) {
             return .init(
                 mediaId: file.fileId, fileId: file.fileId,           // workspace file → file comments
-                title: file.name, artist: file.uploaderUsername ?? "",
+                title: FileNameRules.displayName(file.name), artist: file.uploaderUsername ?? "",
                 audioURL: audio, coverURL: nil,
                 // A file has no track detail, so its uploader has to travel with
                 // the queue item for the player's artist line to be tappable.
@@ -718,7 +791,8 @@ private extension FolderContentsScreen {
     /// Title to show in the list — track references prefer the track title.
     func displayName(_ file: ApiFolderFile) -> String {
         if file.type == "track" { return file.trackTitle ?? file.name }
-        return file.name
+        // Files show without their extension (the caption says "MP3 · …").
+        return FileNameRules.displayName(file.name)
     }
 }
 
@@ -730,6 +804,7 @@ private extension FolderContentsScreen {
             SheetHeader(
                 title: viewModel.folderName,
                 subtitle: "\(viewModel.files.count) \(viewModel.files.count == 1 ? "item" : "items")",
+                titleCase: false,
                 onClose: { viewModel.showOptions = false }
             ) {
                 FolderArt(id: viewModel.folderId, name: viewModel.folderName, size: .sm)
@@ -779,7 +854,8 @@ private extension FolderContentsScreen {
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(icon: file.type == "track" ? .music : viewModel.icon(for: file),
                         title: displayName(file),
-                        subtitle: file.type == "track" ? file.trackArtist.map { "@\($0)" } : viewModel.fileCaption(file)) {
+                        subtitle: file.type == "track" ? file.trackArtist.map { "@\($0)" } : viewModel.fileCaption(file),
+                        titleCase: false) {
                 fileForOptions = nil
             }
 
@@ -824,11 +900,34 @@ private extension FolderContentsScreen {
                             }
                         }
                     }
-                } else if viewModel.canDelete(file) {
+                } else {
+                    if viewModel.canUpload {
+                        OptionSheetRow(icon: .pencil, title: "Rename") {
+                            pendingVersionAction = (.rename, file)
+                            fileForOptions = nil
+                        }
+                        // Audio only: a new version is picked from audio files
+                        // (web's picker too), so it isn't offered on a PDF or image.
+                        if viewModel.isAudio(file) {
+                            OptionSheetRow(icon: .upload, title: "Upload new version",
+                                           subtitle: FileVersionRules.isAtLimit(file.versionCount)
+                                               ? "\(FileVersionRules.limit) versions max — delete one first" : nil) {
+                                pendingVersionAction = (.upload, file)
+                                fileForOptions = nil
+                            }
+                        }
+                    }
+                    OptionSheetRow(icon: .layers, title: "Version history",
+                                   subtitle: (file.versionCount ?? 1) > 1 ? "\(file.versionCount ?? 1) versions" : nil) {
+                        pendingVersionAction = (.history, file)
+                        fileForOptions = nil
+                    }
+                }
+                if file.type != "track", viewModel.canDelete(file) {
                     OptionSheetRow(icon: .trash2, title: "Delete", tint: .vError) {
                         sheetConfirm = DestructiveConfirm(
                             title: "Delete this file?",
-                            message: "It's deleted for everyone in this folder. This can't be undone."
+                            message: "It's deleted for everyone in this folder, with all its versions. This can't be undone."
                         ) {
                             dependencies.contentActions.deleteFile(
                                 id: file.fileId, folderId: viewModel.folderId,

@@ -182,6 +182,7 @@ extension HomeScreen {
                                 handleTap(t, in: all)
                             }
                         }
+                        .offlineAvailability(t.audioURL)
                         .staggeredAppear(i, in: "explore.popular")
                     }
                 }

@@ -19,6 +19,8 @@ struct PlaylistDetailScreen: View {
     @Environment(Dependencies.self) private var dependencies
     @Environment(LibraryStore.self) private var libraryStore
     @Environment(SocialStore.self) private var socialStore
+    @Environment(DownloadStore.self) private var downloads
+    @State private var network = NetworkMonitor.shared
 
     @State private var viewModel: PlaylistDetailViewModel
     @State private var showOptions = false
@@ -41,6 +43,22 @@ struct PlaylistDetailScreen: View {
     }
 
     private var isLoaded: Bool { viewModel.detail != nil }
+
+    private var downloadSource: String { DownloadStore.playlistSource(viewModel.playlistId) }
+
+    /// Saved for offline but it can't load for lack of a connection: the page
+    /// shows the tracks saved on this device instead. Any other failure (a
+    /// deleted or now-private playlist) shows the error, not the saved copy.
+    private var offlineItems: [Media]? {
+        guard !isLoaded, !network.isOnline || (isFailed && viewModel.failedOffline) else { return nil }
+        let saved = downloads.offlineMedia(for: downloadSource)
+        return saved.isEmpty ? nil : saved
+    }
+
+    private var isFailed: Bool {
+        if case .error = viewModel.state { return true }
+        return false
+    }
     private var isOwner: Bool { isLoaded ? viewModel.isOwner : seed != nil }
 
     private var listMeta: MediaList.Meta {
@@ -52,21 +70,28 @@ struct PlaylistDetailScreen: View {
     }
 
     private var header: PlaylistHeaderInfo {
-        let owner = isOwner
+        // The saved copy: read-only (edits need the server).
+        let owner = isOwner && offlineItems == nil
         let me = seed != nil ? socialStore.myProfile : nil
         return PlaylistHeaderInfo(
             ownerUsername: viewModel.detail?.ownerUsername ?? me?.username,
             ownerId: viewModel.detail?.ownerId ?? me?.userId,
             isPrivate: (viewModel.detail?.visibility ?? seed?.visibility) == "private",
-            isLoading: !isLoaded,
+            isLoading: !isLoaded && offlineItems == nil,
             onEditCover: owner ? { viewModel.startEditing() } : nil,
             onAddTracks: owner ? { showAddTracks = true } : nil,
-            onMore: owner ? { showOptions = true } : nil
+            onMore: owner ? { showOptions = true } : nil,
+            downloadSource: downloadSource,
+            offlineCopy: offlineItems != nil
         )
     }
 
     var body: some View {
         content
+            // Back online on the saved copy: load the real page.
+            .onChange(of: network.isOnline) { _, online in
+                if online, !isLoaded { Task { await viewModel.load() } }
+            }
             .task(id: viewModel.playlistId) {
                 viewModel.mediaState = dependencies.mediaState
                 viewModel.currentUserId = dependencies.authManager.currentUserId
@@ -91,7 +116,15 @@ struct PlaylistDetailScreen: View {
     /// shifts. Edits and removals update the page in place.
     @ViewBuilder
     private var content: some View {
-        if case .error = viewModel.state, !isLoaded {
+        if let offlineItems {
+            MediaCollectionScreen(
+                items: offlineItems,
+                listMeta: listMeta,
+                currentPlaylistId: viewModel.playlistId,
+                playlistHeader: header,
+                onRefresh: { await viewModel.load() }
+            )
+        } else if case .error = viewModel.state, !isLoaded {
             LoadErrorView(title: "Couldn't load playlist") { Task { await viewModel.load() } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.vBase.ignoresSafeArea())

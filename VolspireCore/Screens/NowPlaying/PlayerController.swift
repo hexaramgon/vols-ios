@@ -115,10 +115,16 @@ final class PlayerController {
     /// Settings → "Covers only": never show videos, only covers.
     var coversOnly: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.coversOnly) }
 
+    /// `url` plays as video now — a video track, unless it's playing from a
+    /// copy saved as audio only (offline). See `MediaPlayer.playsVideo`.
+    func playsVideo(_ url: URL) -> Bool {
+        player?.playsVideo(url) ?? MediaPlayer.isVideoURL(url)
+    }
+
     /// `id` is a video track whose video WILL be shown (not "Covers only").
     func showsVideo(for id: MediaID) -> Bool {
         guard !coversOnly, let url = player?.mediaState?.metaOfMedia(withID: id)?.audioURL else { return false }
-        return MediaPlayer.isVideoURL(url)
+        return playsVideo(url)
     }
 
     /// The first frame of `id`'s video, once loaded (nil for audio tracks,
@@ -719,7 +725,7 @@ private extension PlayerController {
         nowPlayingMeta = meta
         if let meta {
             // "Covers only": a video track is displayed exactly like audio.
-            let isVideo = !coversOnly && (meta.audioURL.map(MediaPlayer.isVideoURL) ?? false)
+            let isVideo = !coversOnly && (meta.audioURL.map(playsVideo) ?? false)
 
             let albumArtwork: Artwork = .placeholder(meta.artwork, name: meta.title)
             let artwork: Artwork
@@ -843,7 +849,7 @@ private extension PlayerController {
 
     /// One video's first frame (no-op if cached / in flight / not a video).
     private func loadVideoPoster(_ id: MediaID) async {
-        guard !coversOnly, let url = meta(for: id)?.audioURL, MediaPlayer.isVideoURL(url),
+        guard !coversOnly, let url = meta(for: id)?.audioURL, playsVideo(url),
               videoPosters[url] == nil, !posterLoads.contains(url) else { return }
         posterLoads.insert(url)
         defer { posterLoads.remove(url) }

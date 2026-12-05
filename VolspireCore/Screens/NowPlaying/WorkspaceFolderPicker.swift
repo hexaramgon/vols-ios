@@ -303,11 +303,14 @@ private struct FolderPickerSheet: View {
         case let .trackMembership(trackId):
             try await workspaceStore.addTrack(trackId: trackId, folderId: folderId)
         case let .attachmentCopy(url, fileName, fileType):
-            let (data, _) = try await URLSession.shared.data(from: url)
+            // Downloaded to a file and streamed back up — never the whole
+            // file in memory.
+            let (download, _) = try await URLSession.shared.download(from: url)
+            defer { try? FileManager.default.removeItem(at: download) }
             try await service.uploadFile(
                 folderId: folderId,
                 fileName: fileName ?? "audio",
-                fileData: data,
+                fileURL: download,
                 fileType: fileType ?? "application/octet-stream"
             )
             // An open folder screen shows the copied file without a revisit.

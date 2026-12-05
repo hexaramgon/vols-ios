@@ -138,25 +138,32 @@ enum VideoTranscoder {
     /// AVFoundation can't read it (e.g. WebM, which camera rolls never make).
     static func removingMetadata(_ data: Data, fileExtension: String) async -> Data? {
         let fm = FileManager.default
+        let input = fm.temporaryDirectory.appendingPathComponent("strip-in-\(UUID().uuidString).\(fileExtension.lowercased())")
+        defer { try? fm.removeItem(at: input) }
+        guard (try? data.write(to: input)) != nil,
+              let output = await removingMetadata(fileAt: input, fileExtension: fileExtension) else { return nil }
+        defer { try? fm.removeItem(at: output) }
+        return try? Data(contentsOf: output)
+    }
+
+    /// File-to-file variant (folder uploads stream from disk): a new file the
+    /// caller owns and deletes; the input is left as it was. nil if
+    /// AVFoundation can't read it.
+    static func removingMetadata(fileAt input: URL, fileExtension: String) async -> URL? {
         let ext = fileExtension.lowercased()
-        let input = fm.temporaryDirectory.appendingPathComponent("strip-in-\(UUID().uuidString).\(ext)")
         let isMP4 = ext == "mp4" || ext == "m4v"
-        let output = fm.temporaryDirectory
+        let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("strip-out-\(UUID().uuidString).\(isMP4 ? "mp4" : "mov")")
-        defer {
-            try? fm.removeItem(at: input)
-            try? fm.removeItem(at: output)
-        }
         do {
-            try data.write(to: input)
             let asset = AVURLAsset(url: input)
             guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
                 return nil
             }
             stripPrivateMetadata(session)
             try await session.export(to: output, as: isMP4 ? .mp4 : .mov)
-            return try Data(contentsOf: output)
+            return output
         } catch {
+            try? FileManager.default.removeItem(at: output)
             return nil
         }
     }

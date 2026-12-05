@@ -143,6 +143,7 @@ struct WorkspaceScreen: View {
             SheetHeader(
                 title: folder.name,
                 subtitle: owner ? "Your folder" : (folder.role == "editor" ? "Shared · You can edit" : "Shared · View only"),
+                titleCase: false,
                 onClose: { folderForOptions = nil }
             ) {
                 FolderArt(id: folder.folderId, name: folder.name, size: .sm)

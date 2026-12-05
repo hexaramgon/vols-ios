@@ -79,7 +79,7 @@ extension HomeScreen {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
+        Text(title.titleCased)
             .font(.appFont.sectionTitle)
             .foregroundStyle(Color.vText)
             .padding(.horizontal, pad)

@@ -70,6 +70,9 @@ final class RegisterViewModel {
     /// Collab-map opt-in from the profile step (web: `pending_open_to_collab`).
     /// Off by default; applied via `set_open_to_collab` once the profile exists.
     var openToCollab = false
+    /// Roles belong to the collab opt-in: the picker only shows while it's
+    /// on, and they're only saved with it (picks survive toggling off and on).
+    var submittedTags: [String] { openToCollab ? tags : [] }
     var otpCode = ""
 
     var error: String?
@@ -98,7 +101,7 @@ final class RegisterViewModel {
     /// The username/location/roles the row was last written with — stepping
     /// back from photos and editing them makes `finish()` resend.
     private var savedProfileFields: String?
-    private var profileFields: String { "\(username)|\(location)|\(tags)" }
+    private var profileFields: String { "\(username)|\(location)|\(submittedTags)" }
 
     private var usernameTask: Task<Void, Never>?
     private let authManager: AuthManager
@@ -369,7 +372,7 @@ final class RegisterViewModel {
             password: password,
             username: username,
             location: location.trimmedOrNil,
-            tags: tags
+            tags: submittedTags
         )
         loading = false
         switch outcome {
@@ -444,7 +447,7 @@ final class RegisterViewModel {
                 location: location.trimmedOrNil,
                 profileImageUrl: nil,
                 bannerImageUrl: nil,
-                tags: tags.isEmpty ? nil : tags
+                tags: submittedTags.isEmpty ? nil : submittedTags
             )
             profileCreated = true
             savedProfileFields = profileFields
@@ -518,7 +521,7 @@ final class RegisterViewModel {
                 location: location.trimmedOrNil,
                 profileImageUrl: avatarURL,
                 bannerImageUrl: bannerURL,
-                tags: tags.isEmpty ? nil : tags
+                tags: submittedTags.isEmpty ? nil : submittedTags
             )
             savedProfileFields = profileFields
             advanceToDone()

@@ -34,6 +34,8 @@ class Dependencies: Observable {
     let feedStore: FeedStore
     /// The viewer's saved marketplace packs.
     let packsStore: PacksStore
+    /// Offline downloads (Saved tracks, playlists, single tracks).
+    let downloadStore: DownloadStore
     /// Destructive actions (delete / block) — optimistic across the stores
     /// above, with a toast; see Stores/ContentActions.swift.
     let contentActions: ContentActions
@@ -62,10 +64,18 @@ class Dependencies: Observable {
         listingsStore = ListingsStore(service: supabaseService)
         feedStore = FeedStore(service: supabaseService, storage: storageService)
         packsStore = PacksStore(service: supabaseService)
+        downloadStore = DownloadStore()
+        libraryStore.downloads = downloadStore
         libraryStore.mediaState = mediaState
         // Track media is private: sign each placeholder right before the
         // player downloads it (play + read-ahead).
         mediaPlayer.resolveMediaURL = { url in await StorageService().playableURL(url) }
+        // Downloaded tracks play from their own file first.
+        mediaPlayer.localFileProvider = { [downloadStore] url in downloadStore.localFile(for: url) }
+        // Offline mode: a pick (or skip) with no copy on the device.
+        mediaPlayer.onUnavailableOffline = { _ in
+            ToastCenter.shared.show("Not available offline", style: .error)
+        }
         playerController.library = libraryStore
         feedStore.social = socialStore
         contentActions = ContentActions(
@@ -137,6 +147,7 @@ extension Dependencies {
         Task { await mediaState.removeAll() }
         Task { await StorageService.clearSignedUrlMemo() }
         libraryStore.resetForSignOut()
+        downloadStore.resetForSignOut()
         workspaceStore.resetForSignOut()
         socialStore.resetForSignOut()
         inboxStore.resetForSignOut()

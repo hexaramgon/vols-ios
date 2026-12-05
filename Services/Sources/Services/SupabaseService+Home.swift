@@ -12,11 +12,15 @@ import Foundation
 public extension SupabaseService {
     /// Explore artists, filtered by role tags (nil/empty = everyone) and paged
     /// (web page size 24). Cached per params.
-    func getExploreArtists(roles: [String], limit: Int, offset: Int) async throws -> [ApiExploreArtist] {
+    /// `discoverableOnly`: leave out discovery-hidden artists
+    /// (`users.discovery_hidden`, server-side) — the Collab map / Nearby list
+    /// passes true; the artist browse list shows everyone (web parity).
+    func getExploreArtists(roles: [String], limit: Int, offset: Int, discoverableOnly: Bool = false) async throws -> [ApiExploreArtist] {
         let params: [String: Any] = [
             "p_roles": roles.isEmpty ? NSNull() : roles.sorted(),
             "p_limit": limit,
             "p_offset": offset,
+            "p_discoverable_only": discoverableOnly,
         ]
         return try await cachedRpc("get_explore_artists", params: params, ttl: CacheTTL.medium)
     }

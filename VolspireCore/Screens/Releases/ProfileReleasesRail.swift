@@ -179,7 +179,7 @@ struct ProfileSectionTitle: View {
     init(_ title: String) { self.title = title }
 
     var body: some View {
-        Text(title)
+        Text(title.titleCased)
             .font(.appFont.sectionTitle)
             .foregroundStyle(Color.vText)
             .frame(maxWidth: .infinity, alignment: .leading)

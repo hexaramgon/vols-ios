@@ -33,12 +33,19 @@ struct PlaylistHeaderInfo {
     /// The empty list's title (default "No tracks yet") — a release's
     /// visitors read "Tracks coming soon".
     var emptyTitle: String?
+    /// Offline downloads: the collection's id in `DownloadStore` (Saved
+    /// tracks, a playlist) — gives the header its Download toggle.
+    var downloadSource: String?
+    /// Showing the copy saved on this device (it couldn't load): the list is
+    /// only what's saved, so it mustn't re-sync the collection from it.
+    var offlineCopy = false
 }
 
 struct MediaCollectionScreen: View {
     @Environment(Dependencies.self) private var dependencies
     @Environment(PlayerController.self) private var playerController
     @Environment(LibraryStore.self) private var libraryStore
+    @Environment(DownloadStore.self) private var downloads
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var pageScheme
@@ -117,6 +124,13 @@ struct MediaCollectionScreen: View {
             if playlistHeader == nil { await viewModel.loadHeroColors() }
         }
         .onChange(of: inputItems.map(\.id)) { _, _ in viewModel.update(items: inputItems, listMeta: inputMeta) }
+        // A downloaded collection follows its tracks (added ones download,
+        // removed ones lose it).
+        .task(id: viewModel.items.map(\.id)) {
+            guard let source = playlistHeader?.downloadSource, playlistHeader?.isLoading != true,
+                  playlistHeader?.offlineCopy != true else { return }
+            downloads.syncCollection(source, tracks: viewModel.items)
+        }
         .onChange(of: inputMeta) { _, _ in viewModel.update(items: inputItems, listMeta: inputMeta) }
         .sheet(item: $optionsMedia) { media in trackOptionsSheet(media) }
         .sheet(item: $addToPlaylistMedia) { media in addToPlaylistSheet(media) }
@@ -330,6 +344,12 @@ private extension MediaCollectionScreen {
                         .disabled(viewModel.items.isEmpty)
                         .opacity(viewModel.items.isEmpty && !info.isLoading ? 0.4 : 1)
                 }
+
+                if let source = info.downloadSource {
+                    downloadButton(source)
+                        .disabled(viewModel.items.isEmpty)
+                        .opacity(viewModel.items.isEmpty && !info.isLoading ? 0.4 : 1)
+                }
             }
         }
         .padding(.horizontal, ViewConst.screenPaddings)
@@ -337,6 +357,73 @@ private extension MediaCollectionScreen {
         .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.vDivider).frame(height: 1) }
+    }
+
+    /// The collection's offline toggle: a download glyph; a ring filling as
+    /// its tracks arrive; an ink check once they're all on the device.
+    func downloadButton(_ source: String) -> some View {
+        let on = downloads.isCollectionDownloaded(source)
+        let (done, total) = downloads.collectionProgress(source)
+        let complete = on && total > 0 && done == total
+        return Button {
+            if on {
+                ConfirmCenter.shared.present(DestructiveConfirm(
+                    icon: .download,
+                    title: "Remove from offline play?",
+                    message: "These tracks won't play offline any more. Tracks you made available on their own stay.",
+                    actionLabel: "Remove"
+                ) {
+                    downloads.setCollection(source, tracks: viewModel.items, downloaded: false)
+                })
+            } else if viewModel.items.count > DownloadStore.largeCollection {
+                // A big list asks first: how much space it'll take, and
+                // whether the phone has it.
+                let tracks = viewModel.items
+                let estimate = downloads.estimatedBytes(count: tracks.count)
+                let free = downloads.freeBytes
+                let short = free.map { estimate > $0 } ?? false
+                ConfirmCenter.shared.present(DestructiveConfirm(
+                    icon: .download,
+                    title: "Save \(tracks.count) tracks for offline?",
+                    message: "That's roughly \(Self.sizeLabel(estimate))"
+                        + (free.map { short ? ", more than the \(Self.sizeLabel($0)) free on this phone." : " (\(Self.sizeLabel($0)) free)." } ?? ".")
+                        + " They save over Wi-Fi, a couple at a time.",
+                    actionLabel: short ? "Save Anyway" : "Save",
+                    destructive: short
+                ) {
+                    saveCollection(source, tracks)
+                })
+            } else {
+                saveCollection(source, viewModel.items)
+            }
+        } label: {
+            ZStack {
+                CapsuleIconButtonLabel(icon: complete ? .check : .download, iconSize: .md,
+                                       style: complete ? .primary : .secondary,
+                                       size: CapsuleButtonLabel.heroHeight)
+                if on && !complete {
+                    Circle()
+                        .trim(from: 0, to: total > 0 ? CGFloat(done) / CGFloat(total) : 0)
+                        .stroke(Color.vText, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(1.5)
+                        .animation(.smooth(duration: 0.3), value: done)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(complete ? "Available offline" : on ? "Saving for offline, \(done) of \(total)" : "Make available offline")
+    }
+
+    func saveCollection(_ source: String, _ tracks: [Media]) {
+        downloads.setCollection(source, tracks: tracks, downloaded: true)
+        ToastCenter.shared.show(downloads.waitingReason.map { "Will save for offline · \($0)" }
+            ?? "Saving \(tracks.count) track\(tracks.count == 1 ? "" : "s") for offline")
+    }
+
+    /// "3.4 GB" / "640 MB".
+    static func sizeLabel(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     static var compactCoverSize: CGFloat { 220 }
@@ -404,6 +491,8 @@ private extension MediaCollectionScreen {
                         row(index: index, item: item)
                     }
                 }
+                // Both row styles (playlists use the profile-style one).
+                .offlineAvailability(item.meta.audioURL)
                 .staggeredAppear(index, in: "collection-\(ObjectIdentifier(viewModel).hashValue)")
             }
         }
@@ -425,6 +514,7 @@ private extension MediaCollectionScreen {
                 .frame(width: 44, height: 44)
                 .playingCoverOverlay(active: isActive, playing: activity == .playing, cornerRadius: 8)
                 .coverShadow()
+                .downloadBadge(item.id.value)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.meta.title)
@@ -465,6 +555,7 @@ private extension MediaCollectionScreen {
             title: item.meta.title,
             subtitle: item.meta.artist.flatMap { $0.isEmpty ? nil : "@\($0)" },
             activity: viewModel.mediaActivity(item.id),
+            trackId: item.id.value,
             onTap: { viewModel.onSelect(media: item.id) }
         ) {
             if showSave {

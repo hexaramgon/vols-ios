@@ -47,6 +47,9 @@ struct SettingsScreen: View {
                 link(.userX, "Privacy", "Collab map and blocked accounts") {
                     BlockedAccountsScreen()
                 }
+                link(.download, "Offline Play", "Songs on this device and storage") {
+                    DownloadsSettingsScreen()
+                }
 
                 sectionHeader("Support")
                 link(.info, "About", "App preferences, help and legal") {
@@ -116,7 +119,7 @@ private extension SettingsScreen {
     /// A section heading in the app's section-title type (Library's "Your
     /// playlists").
     func sectionHeader(_ title: String) -> some View {
-        Text(title)
+        Text(title.titleCased)
             .font(.appFont.sectionTitle)
             .foregroundStyle(Color.vText)
             .frame(maxWidth: .infinity, alignment: .leading)

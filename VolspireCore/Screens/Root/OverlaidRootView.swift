@@ -140,6 +140,8 @@ struct OverlaidRootView: View {
                         + (conversationState.tabBarMinimized ? 0 : playerController.miniPlayerAllowance) + 10)
                     .animation(ConversationState.tabBarMotion, value: conversationState.tabBarMinimized)
             }
+            // Offline mode: says when the connection drops or comes back.
+            .modifier(OfflineAnnouncer())
             // Pushes that arrive while the app is open — the app's own banner
             // (top, inside the safe area), not the system's.
             .overlay(alignment: .top) { PushBannerHost() }

@@ -241,16 +241,49 @@ public struct ApiUserPack: Codable, Sendable, Identifiable {
 // MARK: - Folder share link DTO
 
 /// A folder's active public share link (`get/create/update_folder_share_link`).
-/// The token is the access — anyone with `shareURL` can view the folder.
+/// The token is the access — anyone with `shareURL` can view the folder,
+/// plus the password when `hasPassword` (the password itself is never sent
+/// back; visitors unlock on the web for 12 hours).
 public struct ApiFolderShareLink: Codable, Sendable, Hashable {
     public let token: String
     public let allowDownloads: Bool
     public let expiresAt: String?
     public let expired: Bool
+    public let hasPassword: Bool
     public let createdAt: String?
 
     /// The page a link visitor opens (no account needed).
     public var shareURL: URL? { URL(string: "https://volspire.com/f/\(token)") }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        token = try c.decode(String.self, forKey: .token)
+        allowDownloads = try c.decode(Bool.self, forKey: .allowDownloads)
+        expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
+        expired = try c.decode(Bool.self, forKey: .expired)
+        // Absent from servers before the password migration — not protected.
+        hasPassword = try c.decodeIfPresent(Bool.self, forKey: .hasPassword) ?? false
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+    }
+}
+
+/// The share-link password rule — mirrors `_share_password_hash` (migration
+/// 20261201000000_folder_share_passwords), which is the real gate. Length
+/// only (NIST 800-63B): 8–64 characters, at most 72 UTF-8 bytes (bcrypt's limit).
+public enum FolderSharePassword {
+    public static let minLength = 8
+    public static let maxLength = 64
+    public static let hint = "At least 8 characters. Send it separately from the link."
+
+    /// A short user-facing problem, or nil when it's acceptable.
+    public static func problem(_ password: String) -> String? {
+        // Code points, like Postgres char_length.
+        let chars = password.unicodeScalars.count
+        if chars < minLength { return "Use at least \(minLength) characters." }
+        if chars > maxLength { return "Use at most \(maxLength) characters." }
+        if password.utf8.count > 72 { return "That password is too long." }
+        return nil
+    }
 }
 
 // MARK: - Folder pack DTO
@@ -310,6 +343,54 @@ public struct ApiFolderFile: Codable, Sendable, Identifiable {
     public var trackCoverUrl: String?
     public var trackAudioUrl: String?
     public let trackVisibility: String?
+
+    // Version history (regular files; `get_folder_files` since 2026-12).
+    // The row's own fields always describe the latest version. Optional so
+    // track references and older payloads still decode.
+    public let versionNo: Int?
+    public let versionCount: Int?
+}
+
+/// One entry of a workspace file's history (`get_file_versions`), newest first.
+public struct ApiFileVersion: Codable, Sendable, Identifiable, Hashable {
+    public var id: String { versionId }
+    public let versionId: String
+    public let fileId: String
+    public let versionNo: Int
+    public let name: String
+    /// Bare storage path in the private `files` bucket — sign before use.
+    public let fileUrl: String
+    public let fileType: String?
+    public let fileSize: Int?
+    public let timespan: Double?
+    public let note: String?
+    public let restoredFromVersionNo: Int?
+    public let createdAt: String
+    public let isCurrent: Bool
+    public let commentCount: Int
+    public let uploader: Uploader
+
+    public struct Uploader: Codable, Sendable, Hashable {
+        public let userId: String?
+        public let username: String?
+        public let profileImageUrl: String?
+    }
+}
+
+/// The file row after a version change (`add_file_version` /
+/// `restore_file_version`, and `delete_file_version`'s `file`).
+public struct ApiFileVersionChange: Codable, Sendable {
+    public let fileId: String
+    public let versionNo: Int
+    public let versionCount: Int
+}
+
+/// `delete_file_version`: the file's new state, plus whether its storage
+/// object is now unreferenced (then the client removes it, best effort).
+public struct ApiFileVersionDelete: Codable, Sendable {
+    public let file: ApiFileVersionChange
+    public let path: String
+    public let pathOrphaned: Bool
 }
 
 // MARK: - User Folder DTOs
@@ -1143,6 +1224,9 @@ public struct ApiTrackComment: Codable, Sendable, Identifiable {
     public let timestampSeconds: Double?
     /// Optional end of a timestamped range.
     public let timestampEndSeconds: Double?
+    /// Workspace file comments only: the file version it was left on
+    /// (`get_file_comments` since 2026-12). nil on track comments.
+    public var versionNo: Int? = nil
 
     public init(commentId: String, content: String, createdAt: String, trackId: String?, parentId: String?, user: ApiUserSummary, replies: [ApiTrackComment]?, timestampSeconds: Double? = nil, timestampEndSeconds: Double? = nil) {
         self.commentId = commentId

@@ -139,6 +139,7 @@ struct PlayerQueueSheet: View {
             activity: isCurrent ? activity : nil,
             artworkSize: 44,
             horizontalPadding: 20,
+            trackId: id.value,
             onTap: { if !isCurrent { model.skip(to: id) } }
         ) {
             if !isCurrent {
@@ -153,6 +154,7 @@ struct PlayerQueueSheet: View {
                 .accessibilityLabel("Remove from queue")
             }
         }
+        .offlineAvailability(meta?.audioURL)
         .listRowStyle()
     }
 

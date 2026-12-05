@@ -582,7 +582,7 @@ private struct FeedCoverPager: View {
             // not where it was — so cut straight to the new track. Fading the
             // new one up from nothing read as a blank gap.
             guard model.videoPoster(for: previous) == nil,
-                  model.meta(for: previous)?.audioURL.map(MediaPlayer.isVideoURL) != true else {
+                  model.meta(for: previous)?.audioURL.map(model.playsVideo) != true else {
                 outgoing = nil
                 incomingOpacity = 1
                 return

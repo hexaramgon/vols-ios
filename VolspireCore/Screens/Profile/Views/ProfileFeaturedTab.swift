@@ -40,6 +40,7 @@ struct ProfileFeaturedTab: View {
                     }
                 }
                 .opacity(track.isUnavailable ? 0.55 : 1)
+                .offlineAvailability(track.audioURL)
                 .onTapGesture { if !track.isUnavailable { viewModel.playCredited(track) } }
                 .staggeredAppear(i, in: "profile.featured-\(ObjectIdentifier(viewModel).hashValue)")
             }

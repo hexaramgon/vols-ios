@@ -34,7 +34,7 @@ public extension Color {
     /// app's light-mode scale).
     static func inkText(_ opacity: CGFloat) -> Color {
         .dynamic(light: Palette.inkLight.withAlphaComponent(1 - (1 - opacity) * 0.65),
-                 dark: Palette.inkDark.withAlphaComponent(opacity))
+                 dark: Palette.inkDark.withAlphaComponent(Palette.darkTextAlpha(opacity)))
     }
 }
 
@@ -43,26 +43,29 @@ public extension Color {
 public extension Color {
     // Canvas / chrome / surfaces (darkest → lightest in dark mode).
 
-    /// Page canvas — every full-screen background. #0D0D0D / #FFFFFF.
-    static let vBase = Color.dynamic(light: .white, dark: UIColor(white: 0.05, alpha: 1))
+    /// Page canvas — every full-screen background. #0F0F0F / #F5F5F5.
+    /// (Dark: a touch under web's #141414 — 2026-12, Hector: darker on mobile.)
+    /// (2026-12, web parity: dark lifted off #0D0D0D, light off pure white;
+    /// every rung below moved with it so each keeps its contrast.)
+    static let vBase = Color.dynamic(light: UIColor(hex: 0xF5F5F5), dark: UIColor(hex: 0x0F0F0F))
     /// The one chrome tone — headers, nav bars, the tab bar, collapsed title
-    /// bars. A hair off the canvas. #121212 / #FAFAFA.
-    static let vBar = Color.dynamic(light: UIColor(hex: 0xFAFAFA), dark: UIColor(white: 0.07, alpha: 1))
+    /// bars. A hair off the canvas. #191919 / #FAFAFA.
+    static let vBar = Color.dynamic(light: UIColor(hex: 0xFAFAFA), dark: UIColor(hex: 0x191919))
     /// Opaque card (≈ neutral-950) — settings groups, post cards, sheets,
-    /// modals, menus. #141414 / #F5F5F5.
-    static let vCardSolid = Color.dynamic(light: UIColor(hex: 0xF5F5F5), dark: UIColor(hex: 0x141414))
+    /// modals, menus. #1B1B1B / #EEEEEE.
+    static let vCardSolid = Color.dynamic(light: UIColor(hex: 0xEEEEEE), dark: UIColor(hex: 0x1B1B1B))
     /// Raised surface (≈ neutral-900) — pills, avatar fallbacks, skeleton
-    /// bones, empty-state puck, incoming chat bubble. #1B1B1B / #ECECEC.
-    static let vSurface = Color.dynamic(light: UIColor(hex: 0xECECEC), dark: UIColor(white: 0.105, alpha: 1))
+    /// bones, empty-state puck, incoming chat bubble. #222222 / #E6E6E6.
+    static let vSurface = Color.dynamic(light: UIColor(hex: 0xE6E6E6), dark: UIColor(hex: 0x222222))
     /// Higher surface (≈ neutral-800) — outgoing chat bubble, sheet header /
-    /// footer rules, tab-bar top border (@0.8). #262626 / #E5E5E5.
-    static let vSurface2 = Color.dynamic(light: UIColor(hex: 0xE5E5E5), dark: UIColor(hex: 0x262626))
+    /// footer rules, tab-bar top border (@0.8). #2D2D2D / #DEDEDE.
+    static let vSurface2 = Color.dynamic(light: UIColor(hex: 0xDEDEDE), dark: UIColor(hex: 0x2D2D2D))
     /// Hairline divider. One at a section's end, between settings rows —
     /// never per list row. Dark = neutral-900; light = translucent ink so the
     /// line darkens whatever it sits on (an opaque #ECECEC read as a WHITE
     /// line over the tinted profile hero and grey cards).
     static let vDivider = Color.dynamic(light: Palette.inkLight.withAlphaComponent(0.1),
-                                        dark: UIColor(white: 0.105, alpha: 1))
+                                        dark: UIColor(hex: 0x222222))
     /// Skeleton-bone fill (= `vSurface`). Use with `Radius.tile`.
     static let vSkeleton = Color.vSurface
     /// Subtle translucent card / glassy-control fill (ink @ 0.04).
@@ -164,19 +167,27 @@ public extension Color {
 
 public extension UIColor {
     /// `Color.vBar` for UIKit appearance proxies.
-    static let vBar = UIColor.dynamic(light: UIColor(hex: 0xFAFAFA), dark: UIColor(white: 0.07, alpha: 1))
+    static let vBar = UIColor.dynamic(light: UIColor(hex: 0xFAFAFA), dark: UIColor(hex: 0x191919))
     /// `Color.vSurface2` for UIKit appearance proxies.
-    static let vSurface2 = UIColor.dynamic(light: UIColor(hex: 0xE5E5E5), dark: UIColor(hex: 0x262626))
+    static let vSurface2 = UIColor.dynamic(light: UIColor(hex: 0xDEDEDE), dark: UIColor(hex: 0x2D2D2D))
     /// `Color.vText` for UIKit appearance proxies.
     static let vText = UIColor.dynamic(light: Palette.inkLight, dark: Palette.inkDark)
     /// `Color.vText3` for UIKit appearance proxies.
     static let vText3 = UIColor.dynamic(light: Palette.inkLight.withAlphaComponent(1 - 0.58 * 0.65),
-                                        dark: Palette.inkDark.withAlphaComponent(0.42))
+                                        dark: Palette.inkDark.withAlphaComponent(Palette.darkTextAlpha(0.42)))
 }
 
 extension Palette {
     /// Ink in light mode (#0D0D0D) and dark mode (#FFFFFF).
     static let inkLight = UIColor(hex: 0x0D0D0D)
+
+    /// Dark-mode text-tier alpha, corrected for the canvas (#0D0D0D, where
+    /// the tiers were designed → today's #0F0F0F): white at alpha `a` over the
+    /// canvas renders the SAME grey it did over #0D0D0D when the gap to opaque
+    /// scales by 242/(255 − canvas) — here 242/240.
+    static func darkTextAlpha(_ a: CGFloat) -> CGFloat {
+        a >= 1 ? 1 : 1 - (1 - a) * (242.0 / 240.0)
+    }
     static let inkDark = UIColor.white
 }
 

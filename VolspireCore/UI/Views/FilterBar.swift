@@ -4,9 +4,10 @@
 //
 //  THE filter control (Facebook Marketplace pattern), used by every chip
 //  filter in the app — Listings categories, Collab roles (map + nearby):
-//  - A row: a "Filters" button (count badge when any are on), "Clear all"
-//    while any are on, then the active filters as ink chips with an ✕ (tap
-//    to remove), then a few quick options to toggle in one tap.
+//  - A row: a "Filters" button (count badge when any are on), the quick
+//    options in a fixed order (on = ink chip with an ✕, toggled in place),
+//    any other options picked in the sheet after them, and "Clear all" last
+//    while any are on. Nothing reorders when a chip is tapped.
 //  - "Filters" opens a sheet with every option as a toggle chip. Choices are a
 //    draft until "Show N …" applies them; Reset clears the draft.
 //  - Listings and Marketplace only (`showsSaved`): a "Saved" chip sits right
@@ -52,9 +53,14 @@ struct FilterBar: View {
 
     // Saved never moves: it sits right after Filters (left of Clear all) on
     // or off — it used to jump between the active chips and the quick ones.
-    private var selectedOptions: [FilterOption] { options.filter { selection.contains($0.id) } }
-    private var quickOptions: [FilterOption] {
-        quick.compactMap { id in options.first { $0.id == id } }.filter { !selection.contains($0.id) }
+    // The chips keep one order: the quick options, then any other option
+    // picked in the sheet (in option order). Toggling a chip flips it in
+    // place — it used to jump to the front and the rest shuffled under the
+    // finger.
+    private var rowOptions: [FilterOption] {
+        let quickOptions = quick.compactMap { id in options.first { $0.id == id } }
+        let others = options.filter { selection.contains($0.id) && !quick.contains($0.id) }
+        return quickOptions + others
     }
 
     var body: some View {
@@ -68,11 +74,15 @@ struct FilterBar: View {
                         FilterChip(o.label, icon: o.icon, isOn: false) { toggle(o.id) }
                     }
                 }
-                if !selection.isEmpty { clearButton }
-                ForEach(selectedOptions) { o in activeChip(o) }
-                ForEach(quickOptions) { o in
-                    FilterChip(o.label, icon: o.icon, isOn: false) { toggle(o.id) }
+                ForEach(rowOptions) { o in
+                    if selection.contains(o.id) {
+                        activeChip(o)
+                    } else {
+                        FilterChip(o.label, icon: o.icon, isOn: false) { toggle(o.id) }
+                    }
                 }
+                // Last, so appearing never pushes the chips along.
+                if !selection.isEmpty { clearButton }
             }
         }
         .scrollClipDisabled()

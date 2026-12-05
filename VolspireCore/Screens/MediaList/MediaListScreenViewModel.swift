@@ -73,8 +73,17 @@ class MediaListScreenViewModel {
         Task { await player.play(media, queue: items) }
     }
 
+    /// The tracks that can start now — all of them online; offline, the ones
+    /// on this device. Play / Shuffle start from these, so a list that has
+    /// any song on the device plays (the rest are skipped).
+    private var playableNow: [Media] {
+        guard let player else { return [] }
+        return items.filter { $0.meta.audioURL.map(player.canPlayNow) ?? false }
+    }
+
     func onPlay() {
-        guard let player, let item = items.first else { return }
+        // None playable (offline): the first track, so the player says why.
+        guard let player, let item = playableNow.first ?? items.first else { return }
         Task { await player.play(item.id, queue: items) }
     }
 
@@ -82,7 +91,7 @@ class MediaListScreenViewModel {
         guard let player, !items.isEmpty else { return }
         // Random starting track + player-level shuffle: the queue keeps its real
         // order underneath, so toggling shuffle off in the player restores it.
-        guard let start = items.map(\.id).randomElement() else { return }
+        guard let start = (playableNow.isEmpty ? items : playableNow).map(\.id).randomElement() else { return }
         player.setShuffle(true)
         Task { await player.play(start, queue: items) }
     }

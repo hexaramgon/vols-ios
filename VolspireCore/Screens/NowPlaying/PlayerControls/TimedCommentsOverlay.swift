@@ -43,6 +43,7 @@ extension NowPlayingCommentsModel {
               loaded.caseInsensitiveCompare(key) == .orderedSame else { return [] }
         return comments
             .filter { $0.parentId == nil && $0.timestampSeconds != nil }
+            .filter { FileVersionRules.isCommentOnVersion($0.versionNo, current: currentVersionNo) }
             .sorted { ($0.timestampSeconds ?? 0) < ($1.timestampSeconds ?? 0) }
     }
 }

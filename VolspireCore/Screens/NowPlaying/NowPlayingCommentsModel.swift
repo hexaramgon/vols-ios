@@ -18,6 +18,10 @@ import UIKit
 final class NowPlayingCommentsModel {
     var commentText: String = ""
     var comments: [ApiTrackComment] = []
+    /// Workspace files: the version now playing (the latest). Comments from
+    /// older versions are listed with a tag and kept off the waveform — their
+    /// moments point into audio that has since changed. nil for tracks.
+    var currentVersionNo: Int?
     var isLoading = false
     /// The last comments fetch got no response (used as an offline indicator).
     var loadFailed = false
@@ -107,13 +111,20 @@ final class NowPlayingCommentsModel {
         guard key != loadedKey else { isLoading = false; return }
         isLoading = true
         do {
-            let rows = if let fileId {
-                try await supabaseService.getFileComments(fileId: fileId)
+            var version: Int?
+            let rows: [ApiTrackComment]
+            if let fileId {
+                // The history's first entry is the current version; a failure
+                // there only means no tags (every comment counts as current).
+                async let versions = try? supabaseService.getFileVersions(fileId: fileId)
+                rows = try await supabaseService.getFileComments(fileId: fileId)
+                version = (await versions)?.first?.versionNo
             } else {
-                try await supabaseService.getTrackComments(trackId: key)
+                rows = try await supabaseService.getTrackComments(trackId: key)
             }
             guard requestedKey == key else { return }
             comments = rows
+            currentVersionNo = version
             loadedKey = key
             loadFailed = false
             isLoading = false

@@ -23,7 +23,7 @@ struct ScreenHeader<Trailing: View>: View {
 
     var body: some View {
         ZStack {
-            Text(title)
+            Text(title.titleCased)
                 .font(.appHeadline)
                 .foregroundStyle(Color.vText)
                 .lineLimit(1)

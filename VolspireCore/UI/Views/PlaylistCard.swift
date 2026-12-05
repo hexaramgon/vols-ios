@@ -163,6 +163,25 @@ struct SavedSleeve: View {
     }
 }
 
+/// The Library's Offline crate: the "Offline" name mesh with a big filled
+/// offline glyph (arrow in a solid disc) at ~38% of the side — drawn like
+/// `SavedSleeve`'s bookmark.
+struct OfflineSleeve: View {
+    var body: some View {
+        PlaylistCoverFallback(name: "Offline", icon: nil)
+            .overlay {
+                GeometryReader { geo in
+                    Image(systemName: "arrow.down.circle.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: min(geo.size.width, geo.size.height) * 0.38)
+                        .foregroundStyle(Color.white.opacity(0.9))
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+            }
+    }
+}
+
 /// "🔒 Private" chip over artwork (the web's black/60 blurred badge).
 struct PrivateBadge: View {
     var body: some View {

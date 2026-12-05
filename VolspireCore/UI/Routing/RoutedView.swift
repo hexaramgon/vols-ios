@@ -33,7 +33,8 @@ struct RoutedView: View {
     private func listHeader(savedTracks: Bool) -> PlaylistHeaderInfo {
         guard savedTracks else { return PlaylistHeaderInfo(ownerUsername: "volspire", volspireMark: true) }
         let me = socialStore.myProfile
-        return PlaylistHeaderInfo(ownerUsername: me?.username, ownerId: me?.userId, isSaved: true)
+        return PlaylistHeaderInfo(ownerUsername: me?.username, ownerId: me?.userId, isSaved: true,
+                                  downloadSource: DownloadStore.savedSource)
     }
 
     @ViewBuilder

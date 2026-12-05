@@ -49,19 +49,21 @@ struct TrackOptionsSheet: View {
     /// Optional: the sheet is used app-wide, and a missing environment object
     /// must not crash it — the queue rows just don't appear.
     @Environment(PlayerController.self) private var player: PlayerController?
+    @Environment(DownloadStore.self) private var downloads: DownloadStore?
     @State private var showReport = false
     @State private var loadingID: UUID?
     @State private var pendingConfirm: DestructiveConfirm?
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: title, subtitle: headerSubtitle) { dismiss() } leading: {
+            // A track / playlist name: shown exactly as written.
+            SheetHeader(title: title, subtitle: headerSubtitle, titleCase: false) { dismiss() } leading: {
                 ArtworkView(artwork, cornerRadius: Radius.tile)
                     .frame(width: 40, height: 40)
             }
 
             VStack(spacing: 0) {
-                ForEach(queueActions + actions) { row($0) }
+                ForEach(queueActions + downloadActions + actions) { row($0) }
                 if reportTargetId != nil { reportRow }
             }
             .padding(.top, 8)
@@ -80,6 +82,32 @@ struct TrackOptionsSheet: View {
             Action(icon: .listStart, title: "Play next") { player.enqueue(media, .next) },
             Action(icon: .listEnd, title: "Add to queue") { player.enqueue(media, .last) },
         ]
+    }
+
+    /// "Download" / "Remove Download" for `queueMedia` — keeps it on this
+    /// device so it plays offline. Shown while it downloads, with progress.
+    private var downloadActions: [Action] {
+        guard let downloads, let media = queueMedia, media.meta.audioURL != nil else { return [] }
+        let id = media.id.value
+        switch downloads.state(of: id) {
+        case nil, .failed?:
+            return [Action(icon: .download, title: "Make Available Offline",
+                           subtitle: downloads.state(of: id) == .failed ? "Couldn't save it — try again" : nil) {
+                downloads.download(media)
+                ToastCenter.shared.show(downloads.waitingReason.map { "Will save for offline · \($0)" } ?? "Saving for offline")
+            }]
+        case .queued?, .downloading?:
+            let percent = downloads.progress[id].map { " · \(Int($0 * 100))%" } ?? ""
+            return [Action(icon: .circleX, title: "Stop Saving for Offline",
+                           subtitle: (downloads.waitingReason ?? "Saving") + percent) {
+                downloads.removeDownload(trackId: id)
+            }]
+        case .done?:
+            return [Action(icon: .circleCheck, title: "Remove from Offline", subtitle: "Plays offline") {
+                downloads.removeDownload(trackId: id)
+                ToastCenter.shared.show("Removed from offline")
+            }]
+        }
     }
 
     /// Appended "Report" row — presents the report sheet over this one.

@@ -458,37 +458,54 @@ final class FolderContentsViewModel {
     /// pixels, videos their streams. Other files (audio, docs, zips) and the
     /// rare image/video ImageIO/AVFoundation can't rewrite upload unchanged —
     /// a folder is a deliberate share, so a failed strip doesn't block it.
-    nonisolated private static func withoutLocation(_ data: Data, fileName: String, fileType: String) async -> Data {
+    nonisolated private static func withoutLocation(_ file: URL, fileName: String, fileType: String) async -> URL {
         if fileType.hasPrefix("image/") {
+            // Images are small enough to rewrite in memory; the staged copy
+            // is ours, so it's rewritten in place.
             return await Task.detached(priority: .userInitiated) {
-                ImageSanitizer.removingLocation(data)
-            }.value ?? data
+                guard let data = try? Data(contentsOf: file),
+                      let clean = ImageSanitizer.removingLocation(data),
+                      (try? clean.write(to: file, options: .atomic)) != nil else { return file }
+                return file
+            }.value
         }
         let ext = (fileName as NSString).pathExtension.lowercased()
         if ["mov", "mp4", "m4v"].contains(ext) {
-            return await VideoTranscoder.removingMetadata(data, fileExtension: ext) ?? data
+            return await VideoTranscoder.removingMetadata(fileAt: file, fileExtension: ext) ?? file
         }
-        return data
+        return file
     }
+
+    /// The picked file copied to disk with its location metadata stripped —
+    /// uploads stream from it, never holding the whole file in memory.
+    /// `use` gets the file to upload; every temp file is deleted afterwards.
+    private static func withStagedUpload<T>(
+        _ url: URL, fileName: String, fileType: String,
+        _ use: (URL) async throws -> T
+    ) async throws -> T {
+        let staged = try await Task.detached(priority: .userInitiated) {
+            guard let copy = try SecurityScopedFile.stage(url, maxBytes: StorageBucket.files.maxUploadBytes) else {
+                throw NSError(domain: "FolderContents", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot access this file."])
+            }
+            return copy
+        }.value
+        let upload = await withoutLocation(staged, fileName: fileName, fileType: fileType)
+        defer {
+            try? FileManager.default.removeItem(at: staged)
+            try? FileManager.default.removeItem(at: upload)
+        }
+        return try await use(upload)
+    }
+
 
     private func upload(_ item: PendingUpload) async {
         do {
-            // Read off the main thread — a big file's Data(contentsOf:) would
-            // freeze the UI (same lesson as the upload-track video staging).
-            // The scoped-access dance itself is the shared helper's job.
-            let fileData = try await Task.detached(priority: .userInitiated) { [url = item.url] in
-                guard let data = try SecurityScopedFile.read(url, maxBytes: StorageBucket.files.maxUploadBytes) else {
-                    throw NSError(domain: "FolderContents", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot access this file."])
-                }
-                return data
-            }.value
-
-            try await supabaseService.uploadFile(
-                folderId: folderId,
-                fileName: item.fileName,
-                fileData: await Self.withoutLocation(fileData, fileName: item.fileName, fileType: item.fileType),
-                fileType: item.fileType
-            )
+            // Staged on disk and streamed up — never the whole file in memory.
+            let service = supabaseService
+            let folderId = folderId
+            try await Self.withStagedUpload(item.url, fileName: item.fileName, fileType: item.fileType) { file in
+                try await service.uploadFile(folderId: folderId, fileName: item.fileName, fileURL: file, fileType: item.fileType)
+            }
             // The real row replaces the optimistic one in a single update.
             await workspace?.fileUploaded(folderId: folderId)
             pendingUploads.removeAll { $0.id == item.id }
@@ -501,6 +518,192 @@ final class FolderContentsViewModel {
             } == true
             pendingUploads[index].phase = .failed(tooLarge ? error.localizedDescription : "Couldn't upload — check your connection.")
         }
+    }
+
+    // MARK: - Rename
+
+    /// The file whose rename alert is open, and the text being edited.
+    var renameTarget: ApiFolderFile?
+    var renameText = ""
+
+    func startRename(_ file: ApiFolderFile) {
+        renameText = FileNameRules.displayName(file.name)
+        renameTarget = file
+    }
+
+    func commitRename() async {
+        guard let file = renameTarget else { return }
+        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        renameTarget = nil
+        guard !name.isEmpty, name != FileNameRules.displayName(file.name) else { return }
+        do {
+            try await supabaseService.renameFile(fileId: file.fileId, folderId: folderId, name: String(name.prefix(200)))
+            await workspace?.refreshFiles(folderId: folderId)
+            ToastCenter.shared.show("Renamed")
+        } catch {
+            let raw = error.serverRawDetail
+            ToastCenter.shared.show(
+                raw.contains("not_authorized") ? "Only people who can edit this folder can rename files."
+                    : raw.contains("name_too_long") ? "Keep it under 200 characters."
+                    : raw.contains("invalid_name") ? "Give it a name."
+                    : "Couldn't rename it. Try again in a moment.",
+                style: .error
+            )
+        }
+    }
+
+    // MARK: - Versions
+
+    /// The file whose version history sheet is open.
+    var versionsFile: ApiFolderFile?
+    var versions: [ApiFileVersion] = []
+    var versionsLoading = false
+    /// "upload" while a new version uploads, else the version id being changed.
+    var versionBusy: String?
+    /// "Upload new version" from a row: which file the picker is for.
+    var versionUploadTarget: ApiFolderFile?
+    var showVersionPicker = false
+
+    /// The row (fresh from the store) for an id — sheets follow it as it changes.
+    func file(withId id: String) -> ApiFolderFile? { files.first { $0.fileId == id } }
+
+    func loadVersions(fileId: String) async {
+        versionsLoading = versions.isEmpty
+        defer { versionsLoading = false }
+        do {
+            versions = try await supabaseService.getFileVersions(fileId: fileId)
+        } catch {
+            debugLog("[FolderContentsVM] Versions load failed: \(error)")
+        }
+    }
+
+    /// Row "Upload new version". At the cap there's nothing to pick: say so
+    /// and open the history, where old versions can be deleted.
+    func startNewVersion(_ file: ApiFolderFile) {
+        if FileVersionRules.isAtLimit(file.versionCount) {
+            ToastCenter.shared.show(FileVersionRules.message(forServerError: "version_limit_reached"), style: .error)
+            versions = []
+            versionsFile = file
+            return
+        }
+        versionUploadTarget = file
+        showVersionPicker = true
+    }
+
+    /// A file picked as a new version, waiting on its "What changed?" note
+    /// (NewVersionSheet). Read up front, while the picker's access is fresh.
+    struct PendingVersion: Identifiable {
+        let id = UUID()
+        let fileId: String
+        let fileName: String
+        let fileType: String
+        /// The picked file (security-scoped); staged and streamed at upload.
+        let url: URL
+        /// For the sheet's caption; nil if unknown.
+        let size: Int?
+    }
+
+    /// Picked from a row's "Upload new version": the note sheet over the folder.
+    var pendingVersion: PendingVersion?
+
+    /// Reads the picked file for the note step; nil (with a toast) if it can't.
+    func preparePickedVersion(url: URL, for file: ApiFolderFile) async -> PendingVersion? {
+        do {
+            // Only its size now (the cap, the sheet's caption) — the bytes are
+            // staged and streamed when it uploads.
+            let size = try await Task.detached(priority: .userInitiated) { () -> Int? in
+                guard url.startAccessingSecurityScopedResource() else {
+                    throw NSError(domain: "FolderContents", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot access this file."])
+                }
+                defer { url.stopAccessingSecurityScopedResource() }
+                let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                if let size, size > StorageBucket.files.maxUploadBytes {
+                    throw FileTooLargeError(maxBytes: StorageBucket.files.maxUploadBytes)
+                }
+                return size
+            }.value
+            let name = url.lastPathComponent.cappedFileName
+            let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            return PendingVersion(fileId: file.fileId, fileName: name, fileType: type, url: url, size: size)
+        } catch {
+            ToastCenter.shared.show(error is FileTooLargeError ? error.localizedDescription : "Couldn't open that file.",
+                                    style: .error)
+            return nil
+        }
+    }
+
+    /// Uploads with the note; true on success (the note sheet closes).
+    func uploadVersion(_ pending: PendingVersion, note: String) async -> Bool {
+        guard versionBusy == nil else { return false }
+        versionBusy = "upload"
+        defer { versionBusy = nil }
+        do {
+            let service = supabaseService
+            let folderId = folderId
+            let change = try await Self.withStagedUpload(pending.url, fileName: pending.fileName, fileType: pending.fileType) { file in
+                try await service.uploadFileVersion(
+                    folderId: folderId, fileId: pending.fileId, fileName: pending.fileName,
+                    fileURL: file, fileType: pending.fileType, note: note
+                )
+            }
+            await afterVersionChange(fileId: pending.fileId)
+            Haptics.impact(.soft)
+            ToastCenter.shared.show("Uploaded \(FileVersionRules.label(change.versionNo))")
+            return true
+        } catch {
+            ToastCenter.shared.show(versionErrorMessage(error), style: .error)
+            return false
+        }
+    }
+
+    func restoreVersion(_ version: ApiFileVersion) async {
+        guard versionBusy == nil else { return }
+        versionBusy = version.versionId
+        defer { versionBusy = nil }
+        do {
+            let change = try await supabaseService.restoreFileVersion(versionId: version.versionId, folderId: folderId, fileId: version.fileId)
+            await afterVersionChange(fileId: version.fileId)
+            ToastCenter.shared.show("Restored \(FileVersionRules.label(version.versionNo)) as \(FileVersionRules.label(change.versionNo))")
+        } catch {
+            ToastCenter.shared.show(versionErrorMessage(error), style: .error)
+        }
+    }
+
+    func deleteVersion(_ version: ApiFileVersion) async {
+        guard versionBusy == nil else { return }
+        versionBusy = version.versionId
+        defer { versionBusy = nil }
+        do {
+            try await supabaseService.deleteFileVersion(versionId: version.versionId, folderId: folderId, fileId: version.fileId)
+            await afterVersionChange(fileId: version.fileId)
+            ToastCenter.shared.show("Deleted \(FileVersionRules.label(version.versionNo))")
+        } catch {
+            ToastCenter.shared.show(versionErrorMessage(error), style: .error)
+        }
+    }
+
+    /// Folder owner; or, while still a member, the version's uploader or the
+    /// file's owner (the same rule `delete_file_version` enforces).
+    func canDeleteVersion(_ version: ApiFileVersion, of file: ApiFolderFile) -> Bool {
+        guard versions.count > 1 else { return false }
+        if isOwner { return true }
+        guard let uid = supabaseService.currentUserId else { return false }
+        return [version.uploader.userId, file.ownerId].contains { $0?.caseInsensitiveCompare(uid) == .orderedSame }
+    }
+
+    /// A signed link to one version's bytes (the bucket is private).
+    func versionURL(_ version: ApiFileVersion) async -> URL? {
+        await storageService.signUrl(bucket: .files, pathOrUrl: version.fileUrl).flatMap(URL.init(string:))
+    }
+
+    private func afterVersionChange(fileId: String) async {
+        await workspace?.refreshFiles(folderId: folderId)
+        if versionsFile?.fileId == fileId { await loadVersions(fileId: fileId) }
+    }
+
+    private func versionErrorMessage(_ error: Error) -> String {
+        if let supabaseError = error as? SupabaseError, case .fileTooLarge = supabaseError { return error.localizedDescription }
+        return FileVersionRules.message(forServerError: error.serverRawDetail)
     }
 
     // MARK: - Display Helpers

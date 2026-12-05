@@ -28,6 +28,10 @@ public struct SheetHeader<Leading: View>: View {
     private let topPadding: CGFloat
     /// The close X in a Liquid Glass circle (New post) instead of bare.
     private let glassClose: Bool
+    /// Title Case the title (fixed UI titles). Off when it's something a
+    /// person typed — a track / file / listing name, a username — which
+    /// shows exactly as written.
+    private let titleCase: Bool
 
     public init(
         title: String,
@@ -36,10 +40,12 @@ public struct SheetHeader<Leading: View>: View {
         divider: Bool = false,
         topPadding: CGFloat = 24,
         glassClose: Bool = false,
+        titleCase: Bool = true,
         onClose: @escaping () -> Void,
         @ViewBuilder leading: () -> Leading
     ) {
         self.glassClose = glassClose
+        self.titleCase = titleCase
         self.title = title
         self.subtitle = subtitle
         self.prominent = prominent
@@ -54,7 +60,7 @@ public struct SheetHeader<Leading: View>: View {
             HStack(spacing: 12) {
                 leading
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    Text(titleCase ? title.titleCased : title)
                         .font(prominent ? .appCalloutSemibold : .appSubheadlineSemibold)
                         .foregroundStyle(Color.vText)
                     if let subtitle {
@@ -120,10 +126,11 @@ public extension SheetHeader where Leading == SheetHeaderIcon {
         divider: Bool = false,
         topPadding: CGFloat = 24,
         glassClose: Bool = false,
+        titleCase: Bool = true,
         onClose: @escaping () -> Void
     ) {
         self.init(title: title, subtitle: subtitle, prominent: prominent, divider: divider,
-                  topPadding: topPadding, glassClose: glassClose, onClose: onClose) {
+                  topPadding: topPadding, glassClose: glassClose, titleCase: titleCase, onClose: onClose) {
             SheetHeaderIcon(icon)
         }
     }

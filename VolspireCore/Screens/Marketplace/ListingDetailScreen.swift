@@ -337,7 +337,8 @@ struct ListingDetailScreen: View {
     /// Author "⋯" — Edit, Close / Reopen, Delete.
     private var adminOptionsSheet: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetHeader(icon: listing.categoryIcon, title: listing.title, subtitle: viewModel.isClosed ? "Closed" : "Open") {
+            SheetHeader(icon: listing.categoryIcon, title: listing.title, subtitle: viewModel.isClosed ? "Closed" : "Open",
+                        titleCase: false) {
                 showAdminOptions = false
             }
 
@@ -1036,7 +1037,8 @@ private struct ListingCommentOptionsSheet: View {
             SheetHeader(
                 icon: .messageCircle,
                 title: comment.user.username,
-                subtitle: comment.content
+                subtitle: comment.content,
+                titleCase: false
             ) { dismiss() }
 
             VStack(spacing: 0) {

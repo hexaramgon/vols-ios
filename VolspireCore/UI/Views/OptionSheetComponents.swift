@@ -62,7 +62,7 @@ struct OptionSheetRow<Trailing: View>: View {
                     .frame(width: 24)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    Text(title.titleCased)
                         .font(.appBody)
                         .foregroundStyle(tint ?? Color.vText)
                     if let subtitle {
@@ -321,7 +321,7 @@ struct CancelSendButtons: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onCancel) {
-                Text(cancelTitle).font(.appCallout)
+                Text(cancelTitle.titleCased).font(.appCallout)
                     .foregroundStyle(cancelDestructive ? Color.vDestructive : Color.vControlLabel)
                     .frame(maxWidth: .infinity).frame(height: Self.height)
                     .background(Color.vControl, in: Capsule())
@@ -334,7 +334,7 @@ struct CancelSendButtons: View {
                     if isSending {
                         ProgressView().tint(destructive ? Color.vOnColor : Color.vOnInverse)
                     } else {
-                        Text(sendTitle).font(.appCalloutSemibold)
+                        Text(sendTitle.titleCased).font(.appCalloutSemibold)
                             .foregroundStyle(destructive ? Color.vOnColor : Color.vOnInverse)
                     }
                 }
@@ -364,7 +364,7 @@ struct SheetFieldLabel: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(title).font(.appLabel).foregroundStyle(Color.vText2)
+            Text(title.titleCased).font(.appLabel).foregroundStyle(Color.vText2)
             if optional {
                 Text("(optional)").font(.appCaption).foregroundStyle(Color.vText4)
             }
@@ -520,7 +520,7 @@ struct ConfirmModalHost: View {
                 .foregroundStyle(confirm.destructive ? Color.vError : Color.vText)
                 .frame(width: 48, height: 48)
                 .background(confirm.destructive ? Color.vError.opacity(0.12) : Color.vControl, in: Circle())
-            Text(confirm.title)
+            Text(confirm.title.titleCased)
                 .font(.appHeadline)
                 .foregroundStyle(Color.vText)
                 .multilineTextAlignment(.center)
@@ -542,7 +542,7 @@ struct ConfirmModalHost: View {
                 .buttonStyle(.plain)
 
                 Button { center.confirm() } label: {
-                    Text(confirm.actionLabel).font(.appCalloutSemibold)
+                    Text(confirm.actionLabel.titleCased).font(.appCalloutSemibold)
                     .foregroundStyle(confirm.destructive ? Color.white : Color.vOnInverse)
                     .frame(maxWidth: .infinity).frame(height: CancelSendButtons.height)
                     .background(confirm.destructive ? Color.vError : Color.vInverse, in: Capsule())
