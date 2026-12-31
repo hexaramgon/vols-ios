@@ -355,7 +355,7 @@ enum HelpContent {
         ),
         FAQ(
             question: "I forgot my password — how do I reset it?",
-            answer: "Tap “Forgot password?” on the sign-in screen and we’ll email a reset link to the address on your account. If it doesn’t arrive within a couple of minutes, check your spam folder or email us.",
+            answer: "Tap “Forgot password?” on the sign-in screen and we’ll email a 6-digit code to the address on your account. Enter it, then pick a new password. If it doesn’t arrive within a couple of minutes, check your spam folder or email us.",
             category: "Account & Login"
         ),
         FAQ(
