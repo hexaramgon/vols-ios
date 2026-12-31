@@ -23,6 +23,7 @@ enum NotificationPref: String, CaseIterable, Identifiable {
     case messages
     case collaborations
     case folders
+    case meetups
     case purchases
 
     var id: String { rawValue }
@@ -33,7 +34,9 @@ enum NotificationPref: String, CaseIterable, Identifiable {
     /// there. The pref itself is still round-tripped to the server, so a user's
     /// choice survives until the marketplace ships.
     static var visibleCases: [NotificationPref] {
-        allCases.filter { FeatureFlags.marketplace || $0 != .purchases }
+        allCases.filter {
+            (FeatureFlags.marketplace || $0 != .purchases) && (FeatureFlags.collabFirst || $0 != .meetups)
+        }
     }
 
     var title: String {
@@ -46,6 +49,7 @@ enum NotificationPref: String, CaseIterable, Identifiable {
         case .purchases: "Purchases"
         case .collaborations: "Collaborations"
         case .folders: "Folders"
+        case .meetups: "Meetups"
         }
     }
 
@@ -59,6 +63,7 @@ enum NotificationPref: String, CaseIterable, Identifiable {
         case .purchases: "When someone buys a track, pack, or books a service"
         case .collaborations: "When someone wants to collaborate"
         case .folders: "When you're added to or shared a folder"
+        case .meetups: "RSVPs, changes, reminders and feedback for meetups you're in"
         }
     }
 }
@@ -121,7 +126,7 @@ final class SettingsViewModel {
 
     private static func dictionary(from prefs: ApiNotificationPreferences) -> [String: Bool] {
         let keys = ["new_followers", "likes", "saves", "comments", "shares",
-                    "purchases", "uploads", "collaborations", "folders", "messages"]
+                    "purchases", "uploads", "collaborations", "folders", "messages", "meetups"]
         return keys.reduce(into: [:]) { dict, key in
             if let value = prefs.value(for: key) { dict[key] = value }
         }

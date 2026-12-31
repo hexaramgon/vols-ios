@@ -56,6 +56,13 @@ public final class SupabaseService: Sendable {
         client.auth.currentUser?.id.uuidString.lowercased()
     }
 
+    /// Throws unless there's a session the server will accept, renewing an
+    /// expired one first. `currentUserId` is also set for an expired session,
+    /// and a call made then goes out signed out instead of failing.
+    public func requireValidSession() async throws {
+        _ = try await client.auth.session
+    }
+
     // MARK: - Public Methods
 
     /// Fetches home tracks data from Supabase RPC function (cached 5 min)
@@ -69,6 +76,7 @@ public final class SupabaseService: Sendable {
     /// listings/workspace activity are uncached, so they need no entry here.
     public func invalidateHomeCaches() async {
         await cache.removeAll(matching: "rpc:get_home_tracks")
+        await cache.removeAll(matching: "rpc:get_home_feed")
         await cache.removeAll(matching: "rpc:get_following_feed")
         await cache.removeAll(matching: "rpc:get_collab_tracks")
         await cache.removeAll(matching: "rpc:get_explore_artists")
@@ -121,20 +129,25 @@ public final class SupabaseService: Sendable {
 
     /// Accepts a pending request (collab request). Only the recipient may; sets
     /// `requests.status = 'accepted'` and syncs the collaborator relationship.
-    public func acceptRequest(requestId: String) async throws {
+    /// `userId`: the other person — their cached profile holds the old
+    /// collaborator status (same for the three below).
+    public func acceptRequest(requestId: String, from userId: String?) async throws {
         try await executeRpc("accept_request", params: ["p_request_id": requestId])
+        if let userId { await invalidateProfile(userId: userId) }
     }
 
     /// Declines a pending request (collab request) — recipient only.
-    public func rejectRequest(requestId: String) async throws {
+    public func rejectRequest(requestId: String, from userId: String?) async throws {
         try await executeRpc("reject_request", params: ["p_request_id": requestId])
+        if let userId { await invalidateProfile(userId: userId) }
     }
 
     /// Takes back my own still-pending collab request — requester only. The
     /// card becomes `withdrawn` (the thread opens as a normal DM) and the
     /// pending collaborator relationship is removed.
-    public func withdrawCollabRequest(requestId: String) async throws {
+    public func withdrawCollabRequest(requestId: String, to userId: String?) async throws {
         try await executeRpc("withdraw_collab_request", params: ["p_request_id": requestId])
+        if let userId { await invalidateProfile(userId: userId) }
     }
 
     /// Sends a text message; returns the new message id.
@@ -189,7 +202,6 @@ public final class SupabaseService: Sendable {
         await cache.remove(APICache.key("get_user_listings", params: ["p_user_id": userId]))
         await cache.remove(APICache.key("get_tracks_credited_to_user", params: ["p_user_id": userId]))
         await cache.remove(APICache.key("get_user_packs", params: ["p_user_id": userId]))
-        await cache.remove(APICache.key("get_user_listings", params: ["p_user_id": userId]))
     }
 
     /// Fetches every publicly-visible track where `userId` is credited, with the
@@ -305,6 +317,19 @@ public final class SupabaseService: Sendable {
             "p_categories": categories.isEmpty ? NSNull() : Array(categories).sorted(),
             "p_limit": limit,
             "p_cursor": cursor ?? NSNull(),
+        ])
+    }
+
+    /// Board search (`search_listings`): open listings matching `query` in
+    /// their title, description, tags, category or poster's handle, title
+    /// matches first, then the board's hot order. Offset-paged; the feed's
+    /// rules apply (blocks, moderation, hidden from discovery).
+    public func searchListings(query: String, categories: Set<String>, limit: Int = 20, offset: Int = 0) async throws -> [ApiListing] {
+        try await performRpc("search_listings", params: [
+            "p_query": query,
+            "p_categories": categories.isEmpty ? NSNull() : Array(categories).sorted(),
+            "p_limit": limit,
+            "p_offset": offset,
         ])
     }
 
@@ -1181,7 +1206,6 @@ public final class SupabaseService: Sendable {
         userId: String,
         title: String,
         description: String?,
-        genre: String,
         visibility: String,
         mediaFile: URL,
         mediaFileName: String,
@@ -1260,7 +1284,8 @@ public final class SupabaseService: Sendable {
             "p_description": description ?? NSNull(),
             "p_visibility": visibility,
             "p_has_visual": isVideo,
-            "p_genre": genre,
+            // Genre is gone (web parity); the RPC still has the slot.
+            "p_genre": NSNull(),
             "p_credits": credits.isEmpty
                 ? NSNull()
                 : credits.map { ["user_id": $0.userId, "role": $0.role] },
@@ -1344,7 +1369,7 @@ public final class SupabaseService: Sendable {
     }
 
     /// Author-only: edits a track's metadata via `update_track` — mirrors the web's
-    /// separate track-edit page (title/description/genre/visibility/tags/cover).
+    /// separate track-edit page (title/description/visibility/tags/cover).
     /// Credits and licensing tiers aren't editable here (`create_track_v2`-only
     /// tables); the audio file itself can't be swapped either.
     ///
@@ -1356,7 +1381,6 @@ public final class SupabaseService: Sendable {
         trackId: String,
         title: String,
         description: String?,
-        genre: String,
         visibility: String,
         tags: [String]?,
         coverData: Data?,
@@ -1374,7 +1398,8 @@ public final class SupabaseService: Sendable {
             "p_cover_url": coverPath ?? NSNull(),
             "p_description": description ?? NSNull(),
             "p_visibility": visibility,
-            "p_genre": genre,
+            // Genre is gone (web parity); null leaves the stored value as is.
+            "p_genre": NSNull(),
         ]
         if let tags {
             params["p_metadata"] = ["tags": tags]
@@ -1833,7 +1858,8 @@ public final class SupabaseService: Sendable {
         title: String,
         description: String?,
         tags: [String],
-        attachments: [ListingAttachmentUpload]
+        attachments: [ListingAttachmentUpload],
+        hiddenFromDiscovery: Bool = false
     ) async throws -> String {
         let attachmentRows = try await uploadClipRows(attachments, folder: "ListingPortfolios", userId: userId)
 
@@ -1847,6 +1873,7 @@ public final class SupabaseService: Sendable {
             "p_description": description ?? NSNull(),
             "p_tags": tags,
             "p_attachments": attachmentRows,
+            "p_hidden_from_discovery": hiddenFromDiscovery,
         ]
         // The RPC returns `{ success, listing_id }` — callers use the id to
         // open the freshly-posted listing's detail page.
@@ -1883,7 +1910,8 @@ public final class SupabaseService: Sendable {
         title: String,
         description: String?,
         tags: [String],
-        attachments: [ListingAttachmentEdit]
+        attachments: [ListingAttachmentEdit],
+        hiddenFromDiscovery: Bool? = nil
     ) async throws {
         let attachmentRows = try await uploadClipRows(attachments, folder: "ListingPortfolios", userId: userId)
 
@@ -1894,6 +1922,7 @@ public final class SupabaseService: Sendable {
             "p_description": description ?? NSNull(),
             "p_tags": tags,
             "p_attachments": attachmentRows,
+            "p_hidden_from_discovery": hiddenFromDiscovery.map { $0 as Any } ?? NSNull(),
         ]
         try await executeRpc("update_listing", params: params)
         await invalidateUserListings()
@@ -2113,12 +2142,13 @@ public final class SupabaseService: Sendable {
     /// (`respond_to_collaborator`) — the inline actions on a notification.
     /// Returns the resulting status ("accepted" / "rejected").
     @discardableResult
-    public func respondToCollaborator(relationshipId: String, accept: Bool) async throws -> String {
+    public func respondToCollaborator(relationshipId: String, accept: Bool, from userId: String?) async throws -> String {
         struct Result: Decodable { let status: String? }
         let result: Result = try await performRpc(
             "respond_to_collaborator",
             params: ["p_relationship_id": relationshipId, "p_accept": accept]
         )
+        if let userId { await invalidateProfile(userId: userId) }
         return result.status ?? (accept ? "accepted" : "rejected")
     }
 
@@ -2511,5 +2541,117 @@ extension SupabaseService: BackgroundUploadBackend {
         let data = try await performRpcData(name, paramsData: params)
         if let uid = currentUserId { await invalidateProfile(userId: uid) }
         return data
+    }
+}
+
+// MARK: - Meetups
+
+public extension SupabaseService {
+    /// Upcoming published meetups, soonest first (`get_meetups`).
+    func getMeetups() async throws -> [ApiMeetup] {
+        try await performRpc("get_meetups")
+    }
+
+    /// One meetup (`get_meetup`).
+    func getMeetup(id: String) async throws -> ApiMeetup {
+        try await performRpc("get_meetup", params: ["p_meetup_id": id])
+    }
+
+    /// RSVP (`rsvp_meetup`, idempotent; `meetup_full` once the room is full).
+    /// Returns the meetup with fresh counts.
+    func rsvpMeetup(id: String) async throws -> ApiMeetup {
+        try await performRpc("rsvp_meetup", params: ["p_meetup_id": id])
+    }
+
+    /// Cancel your RSVP (`cancel_meetup_rsvp`). Returns the meetup with fresh counts.
+    func cancelMeetupRSVP(id: String) async throws -> ApiMeetup {
+        try await performRpc("cancel_meetup_rsvp", params: ["p_meetup_id": id])
+    }
+
+    /// Apply to host a meetup, or sponsor one (`meetupId`) or in general
+    /// (`submit_meetup_application`).
+    func submitMeetupApplication(intent: String, name: String, meetupId: String?, kind: String?,
+                                 borough: String?, offers: [String], message: String) async throws {
+        try await executeRpc("submit_meetup_application", params: [
+            "p_intent": intent,
+            "p_name": name,
+            "p_meetup_id": meetupId ?? NSNull(),
+            "p_kind": kind ?? NSNull(),
+            "p_borough": borough ?? NSNull(),
+            "p_offers": offers,
+            "p_message": message,
+        ])
+    }
+
+    /// Your host / sponsor applications, newest first.
+    func getMyMeetupApplications() async throws -> [ApiMeetupApplication] {
+        try await performRpc("get_my_meetup_applications")
+    }
+
+    /// The host panel: who's going and who you removed (`get_meetup_attendees`;
+    /// `not_meetup_host` unless you host it).
+    func getMeetupAttendees(meetupId: String) async throws -> ApiMeetupAttendees {
+        try await performRpc("get_meetup_attendees", params: ["p_meetup_id": meetupId])
+    }
+
+    /// Removes someone from your meetup: their seat, vault access and vault
+    /// drops go, and they can't RSVP again (`remove_meetup_attendee`).
+    func removeMeetupAttendee(meetupId: String, userId: String) async throws -> ApiMeetupAttendees {
+        try await performRpc("remove_meetup_attendee", params: ["p_meetup_id": meetupId, "p_user_id": userId])
+    }
+
+    /// Marks a guest `attended` / `no_show` (nil clears it) once the meetup
+    /// has started (`mark_meetup_attendance`). A no-show is a strike.
+    func markMeetupAttendance(meetupId: String, userId: String, status: String?) async throws -> ApiMeetupAttendees {
+        try await performRpc("mark_meetup_attendance", params: [
+            "p_meetup_id": meetupId, "p_user_id": userId, "p_status": status ?? NSNull(),
+        ])
+    }
+
+    /// Edits a meetup's details (host / admin, until it starts — then
+    /// `meetup_locked`). Returns the meetup as saved.
+    func updateMeetup(id: String, title: String, about: String, lookingFor: [String], capacity: Int,
+                      startsAt: Date, endsAt: Date, venue: String, street: String, neighborhood: String,
+                      borough: String, latitude: Double, longitude: Double) async throws -> ApiMeetup {
+        let iso = ISO8601DateFormatter()
+        return try await performRpc("update_meetup", params: [
+            "p_meetup_id": id, "p_title": title, "p_about": about, "p_looking_for": lookingFor,
+            "p_capacity": capacity, "p_starts_at": iso.string(from: startsAt), "p_ends_at": iso.string(from: endsAt),
+            "p_venue": venue, "p_street": street, "p_neighborhood": neighborhood, "p_borough": borough,
+            "p_latitude": latitude, "p_longitude": longitude,
+        ])
+    }
+
+    /// Rates a meetup you went to (1–5, optional note), once it's over and
+    /// for 14 days after (`submit_meetup_feedback`; editable in that window).
+    func submitMeetupFeedback(meetupId: String, rating: Int, comment: String) async throws {
+        try await executeRpc("submit_meetup_feedback", params: [
+            "p_meetup_id": meetupId, "p_rating": rating, "p_comment": comment,
+        ])
+    }
+
+    /// A meetup's feedback, for its host (`get_meetup_feedback`).
+    func getMeetupFeedback(meetupId: String) async throws -> ApiMeetupFeedback {
+        try await performRpc("get_meetup_feedback", params: ["p_meetup_id": meetupId])
+    }
+
+    /// Meetups you went to that are waiting for your feedback.
+    func getMyMeetupsToRate() async throws -> [ApiMeetupToRate] {
+        try await performRpc("get_my_meetups_to_rate")
+    }
+
+    /// Your no-shows in the last 6 months and any RSVP pause.
+    func getMyMeetupStanding() async throws -> ApiMeetupStanding {
+        try await performRpc("get_my_meetup_standing")
+    }
+
+    /// Your ended meetups (last 14 days) with guests still to mark.
+    func getMyMeetupsToReview() async throws -> [ApiMeetupToReview] {
+        try await performRpc("get_my_meetups_to_review")
+    }
+
+    /// Lets a removed person RSVP again (`restore_meetup_attendee`).
+    func restoreMeetupAttendee(meetupId: String, userId: String) async throws -> ApiMeetupAttendees {
+        try await performRpc("restore_meetup_attendee", params: ["p_meetup_id": meetupId, "p_user_id": userId])
     }
 }

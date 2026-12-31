@@ -471,6 +471,8 @@ final class DownloadStore {
         do {
             for start in stride(from: 0, to: ids.count, by: 200) {
                 let chunk = Array(ids[start ..< min(start + 200, ids.count)])
+                // An expired session that can't be renewed counts as signed out.
+                try await SupabaseService().requireValidSession()
                 for row in try await SupabaseService().getTracksByIds(chunk) {
                     alive[row.trackId.lowercased()] = row
                 }

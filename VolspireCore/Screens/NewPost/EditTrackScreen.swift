@@ -3,7 +3,7 @@
 //  Volspire
 //
 //  Track metadata edit — mirrors the web's separate track-edit page, a
-//  smaller form than the create-track screen: cover + title + genre,
+//  smaller form than the create-track screen: cover + title,
 //  description, tags, and public/private. No media swap, credits, or
 //  tiers here (see EditTrackViewModel).
 //
@@ -19,7 +19,6 @@ struct EditTrackScreen: View {
     var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var showCoverPicker = false
-    @State private var showGenrePicker = false
     @State private var selectedPhoto: PhotosPickerItem?
     /// A freshly-picked cover awaiting crop in the full-screen cropper.
     @State private var coverCropTarget: CropTarget?
@@ -52,9 +51,6 @@ struct EditTrackScreen: View {
         // Flat app-base canvas — same as the upload flow.
         .background(Color.vBase.ignoresSafeArea())
         .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhoto, matching: .images)
-        .sheet(isPresented: $showGenrePicker) {
-            GenrePickerSheet(genre: $viewModel.genre)
-        }
         .onChange(of: selectedPhoto) { _, newValue in
             Task {
                 if let newValue,
@@ -107,7 +103,6 @@ struct EditTrackScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             UploadSectionDivider("Details")
             UploadTextField(label: "Title", text: $viewModel.title, prompt: "Track title", limit: InputLimits.trackTitle)
-            UploadGenreField(genre: viewModel.genre) { showGenrePicker = true }
             VStack(alignment: .leading, spacing: 8) {
                 UploadFieldLabel("Description (optional)")
                 UploadDescriptionField(

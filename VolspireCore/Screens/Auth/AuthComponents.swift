@@ -16,11 +16,54 @@ import UIKit
 
 // MARK: - Canvas
 
-/// Flat app-base background — the auth pages live in the same world as the
-/// rest of the app, no special glow.
+/// Flat background for the auth pages: the app base in light; in dark, the
+/// welcome screen's night blue, so sign-in and sign-up read as the same place
+/// the cover page opened onto.
 struct AuthCanvas: View {
     var body: some View {
-        Color.vBase.ignoresSafeArea()
+        Color.authCanvas.ignoresSafeArea()
+    }
+}
+
+extension Color {
+    /// The earlier blue welcome print's dark field (navy, #06102A).
+    static let authNight = Color(red: 6 / 255, green: 16 / 255, blue: 42 / 255)
+    /// The auth pages' canvas: app base in light, the welcome's near-black in dark.
+    static let authCanvas = Color.dynamic(
+        light: UIColor(Color.vBase).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)),
+        dark: UIColor(red: 13 / 255, green: 13 / 255, blue: 13 / 255, alpha: 1)
+    )
+}
+
+// MARK: - Arrival
+
+extension EnvironmentValues {
+    /// False for the first moment of the account screen coming up over the
+    /// welcome, then true: auth pieces marked with `authArrive` drift in from
+    /// the right, one after another, over the shared background. True
+    /// everywhere else, so the modifier does nothing outside that entrance.
+    @Entry var authArrived = true
+}
+
+private struct AuthArrive: ViewModifier {
+    @Environment(\.authArrived) private var arrived
+    let order: Int
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(arrived ? 1 : 0)
+            .offset(x: arrived ? 0 : 44 + CGFloat(order) * 14)
+            .animation(
+                .spring(response: 0.5, dampingFraction: 0.9).delay(0.1 + Double(order) * 0.06),
+                value: arrived
+            )
+    }
+}
+
+extension View {
+    /// Joins the staggered entrance (see `authArrived`); lower orders first.
+    func authArrive(_ order: Int) -> some View {
+        modifier(AuthArrive(order: order))
     }
 }
 
@@ -360,6 +403,7 @@ struct AuthWizardBackBar: View {
         .frame(height: 44)
         .padding(.horizontal, 12)
         .padding(.top, 8)
+        .authArrive(0)
     }
 }
 
@@ -478,6 +522,7 @@ struct AuthStepPage<Content: View, Footer: View>: View {
                     .font(.appTitleXXL)
                     .foregroundStyle(Color.vText)
                     .padding(.top, 12)
+                    .authArrive(1)
 
                 // Empty = a title-only page (sign-in's plain "Welcome back").
                 if !subtitle.isEmpty {
@@ -485,17 +530,20 @@ struct AuthStepPage<Content: View, Footer: View>: View {
                         .font(.appCalloutRegular)
                         .foregroundStyle(Color.vText2)
                         .padding(.top, 6)
+                        .authArrive(1)
                 }
 
                 content
                     .padding(.top, 28)
+                    .authArrive(2)
 
                 if let error {
                     ErrorBanner(error)
                         .padding(.top, 14)
                 }
 
-                footer
+                VStack(alignment: .leading, spacing: 0) { footer }
+                    .authArrive(3)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, bottomPadding)
@@ -565,6 +613,8 @@ struct AuthBottomLink: View {
 struct AuthCodeField: View {
     @Binding var code: String
     var disabled = false
+    /// Put the cursor in on appear (after the transition settles).
+    var autoFocus = false
     /// Runs on every edit, before the fill check (e.g. clearing a stale error).
     var onEdit: () -> Void = {}
     /// The auto-submit hook — fires whenever an edit leaves all 6 digits set.
@@ -603,6 +653,11 @@ struct AuthCodeField: View {
         }
         .contentShape(.rect)
         .onTapGesture { focused = true }
+        .task {
+            guard autoFocus else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            focused = true
+        }
     }
 
     /// Digits-only, capped at 6, firing the edit/auto-submit hooks.

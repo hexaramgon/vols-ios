@@ -2,7 +2,7 @@
 //  AppAppearance.swift
 //  Volspire
 //
-//  The user's theme choice (Settings → Appearance → Theme). Persisted under the
+//  The user's theme choice (Settings → App Preferences → Theme). Persisted under the
 //  `appearance` AppStorage key, default `.system`, and applied ONCE at the root
 //  (`AppView`) via `.appAppearance()` — sheets and full-screen covers live in
 //  the same window, so they follow it too. Content that must stay dark in

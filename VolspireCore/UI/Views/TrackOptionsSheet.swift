@@ -77,7 +77,8 @@ struct TrackOptionsSheet: View {
 
     /// "Play next" / "Add to queue" for `queueMedia` (none without audio).
     private var queueActions: [Action] {
-        guard let player, let media = queueMedia, media.meta.audioURL != nil else { return [] }
+        // Hidden behind FeatureFlags.queue.
+        guard FeatureFlags.queue, let player, let media = queueMedia, media.meta.audioURL != nil else { return [] }
         return [
             Action(icon: .listStart, title: "Play next") { player.enqueue(media, .next) },
             Action(icon: .listEnd, title: "Add to queue") { player.enqueue(media, .last) },
@@ -91,6 +92,8 @@ struct TrackOptionsSheet: View {
         let id = media.id.value
         switch downloads.state(of: id) {
         case nil, .failed?:
+            // Hidden behind FeatureFlags.offlineSaving (removing below isn't).
+            guard FeatureFlags.offlineSaving else { return [] }
             return [Action(icon: .download, title: "Make Available Offline",
                            subtitle: downloads.state(of: id) == .failed ? "Couldn't save it — try again" : nil) {
                 downloads.download(media)

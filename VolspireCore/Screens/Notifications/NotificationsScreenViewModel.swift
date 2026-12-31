@@ -150,7 +150,8 @@ final class NotificationsScreenViewModel {
         respondError = nil
         defer { respondingIds.remove(n.id) }
         do {
-            try await supabaseService.respondToCollaborator(relationshipId: relationshipId, accept: accept)
+            try await supabaseService.respondToCollaborator(relationshipId: relationshipId, accept: accept,
+                                                                  from: n.actor?.userId)
             collabResults[n.id] = accept ? "accepted" : "declined"
             if accept { Haptics.success() }
             return true

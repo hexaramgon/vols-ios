@@ -123,6 +123,13 @@ struct RegularNowPlaying: View {
                 .opacity(stageFullScreen ? 1 : 0)
                 .animation(.easeInOut(duration: 0.3), value: stageFullScreen)
                 .allowsHitTesting(false)
+                // The walkthrough's last step lights the top (grabber + header).
+                .background {
+                    Color.clear
+                        .frame(width: 150, height: 40)
+                        .padding(.top, ViewConst.safeAreaInsets.top + 6)
+                        .tourAnchor(.grabber)
+                }
         }
         .opacity(contentShown ? 1 : 0)
         .allowsHitTesting(expanded)

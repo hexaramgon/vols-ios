@@ -198,7 +198,7 @@ struct AnalyticsSourceBars: View {
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.ink(0.06))
                             Capsule()
-                                .fill(index == 0 ? Color.vAccent : Color.vAccent.opacity(0.45))
+                                .fill(index == 0 ? Color.vAccentText : Color.vAccentText.opacity(0.45))
                                 .frame(width: geo.size.width * max(pct, 2) / 100)
                         }
                     }
@@ -298,14 +298,14 @@ struct AnalyticsLineChart: View {
                     p.addLine(to: CGPoint(x: point(0, in: size).x, y: size.height))
                     p.closeSubpath()
                 }
-                .fill(LinearGradient(colors: [Color.vAccent.opacity(0.22), Color.vAccent.opacity(0)],
+                .fill(LinearGradient(colors: [Color.vAccentText.opacity(0.22), Color.vAccentText.opacity(0)],
                                      startPoint: .top, endPoint: .bottom))
-                line.stroke(Color.vAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                line.stroke(Color.vAccentText, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
                 // Peak: a 10pt blue dot with a 2pt canvas ring.
                 if let peak = values.indices.max(by: { values[$0] < values[$1] }), values[peak] > 0 {
                     Circle()
-                        .fill(Color.vAccent)
+                        .fill(Color.vAccentText)
                         .frame(width: 10, height: 10)
                         .background(Circle().fill(Color.vBase).padding(-2))
                         .position(point(peak, in: size))
@@ -345,7 +345,7 @@ struct AnalyticsLineChart: View {
                 path.addLine(to: CGPoint(x: p.x, y: size.height))
             }
             .stroke(Color.ink(0.25), lineWidth: 1)
-            Circle().fill(Color.vAccent).frame(width: 10, height: 10).position(p)
+            Circle().fill(Color.vAccentText).frame(width: 10, height: 10).position(p)
             VStack(alignment: .leading, spacing: 1) {
                 Text(info.label).font(.appCaption).foregroundStyle(Color.vText3)
                 Text(info.value).font(.appSubheadlineSemibold).foregroundStyle(Color.vText).monospacedDigit()

@@ -2,7 +2,7 @@
 //  UploadTrackViewModel.swift
 //  Volspire
 //
-//  Track upload — mirrors the web's track-create page: genre, searched
+//  Track upload — mirrors the web's track-create page: searched
 //  collaborator credits, tags, buyer-download assets, tier monetization,
 //  and the create_track_v2 RPC.
 //
@@ -78,27 +78,6 @@ struct TrackCredit: Identifiable {
     var role: String
 }
 
-// MARK: - Genres (web GENRES)
-
-let trackGenres = [
-    // Hip-Hop / Rap
-    "Hip-Hop", "Trap", "Drill", "UK Drill", "Brooklyn Drill", "Boom Bap",
-    "Cloud Rap", "Phonk", "Rage", "Hyperpop", "Emo Rap", "Melodic Rap",
-    // R&B / Soul
-    "R&B", "Soul", "Neo-Soul", "Alternative R&B", "Latin Soul", "Gospel",
-    // Afro
-    "Afrobeats", "Afro-Pop", "Afroswing", "Amapiano",
-    // Electronic
-    "House", "Deep House", "Tech House", "Techno", "Trance", "Dubstep",
-    "Drum & Bass", "Jungle", "Ambient", "Lo-fi", "Chillwave", "Future Bass",
-    "Jersey Club", "Footwork", "UK Garage", "Grime",
-    // Pop / Latin
-    "Pop", "Indie Pop", "Reggaeton", "Latin Pop", "Cumbia", "Corridos",
-    // Other
-    "Jazz", "Blues", "Rock", "Punk", "Metal", "Country", "Classical",
-    "World", "Alternative", "Experimental", "Other",
-]
-
 /// A file handed to the upload flow from elsewhere (a Workspace folder's
 /// "Post as track") — already downloaded to a local temp file the flow owns.
 struct TrackFilePrefill: Hashable, Sendable {
@@ -166,7 +145,6 @@ private final class StagedFileBin {
 final class UploadTrackViewModel {
     var title: String = ""
     var description: String = ""
-    var genre: String = ""
     /// Video first — the flow opens on the camera-roll grid.
     var mediaType: UploadMediaType = .video
 
@@ -269,17 +247,16 @@ final class UploadTrackViewModel {
 
     var canUpload: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !genre.isEmpty
             && coverData != nil
             && mediaAttached
             && tierValidation == nil
     }
 
     var validationHint: String? {
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || genre.isEmpty
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || coverData == nil || !mediaAttached
         {
-            return "Add a title, genre, cover, and a file to publish"
+            return "Add a title, cover, and a file to publish"
         }
         return tierValidation
     }
@@ -715,7 +692,6 @@ final class UploadTrackViewModel {
                 userId: userId,
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                 description: trimmedDescription.isEmpty ? nil : trimmedDescription,
-                genre: genre,
                 visibility: visibility,
                 mediaFile: mediaFile,
                 mediaFileName: mediaFileName,

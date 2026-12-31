@@ -17,11 +17,16 @@ public struct AvatarView: View {
     let url: URL?
     let name: String?
     let size: CGFloat
+    private let fill: Color
 
-    public init(url: URL?, name: String?, size: CGFloat) {
-        self.url = url
+    /// - fill: the no-photo circle's colour (default vSurface) — for avatars
+    ///   sitting on a vSurface card, where the default would vanish.
+    public init(url: URL?, name: String?, size: CGFloat, fill: Color? = nil) {
+        // Anywhere else reads as no photo (the initial).
+        self.url = url.flatMap { ImageHosts.allows($0) ? $0 : nil }
         self.name = name
         self.size = size
+        self.fill = fill ?? Self.fallbackFill
     }
 
     /// Convenience for the common "optional URL string" DTO shape.
@@ -35,7 +40,7 @@ public struct AvatarView: View {
                 KFImage(url)
                     // Shimmering grey while the image loads — never a blank
                     // hole in the layout.
-                    .placeholder { Circle().fill(Self.fallbackFill).shimmering() }
+                    .placeholder { Circle().fill(fill).shimmering() }
                     .downsampled(to: size)
                     .resizable()
                     .scaledToFill()
@@ -49,7 +54,7 @@ public struct AvatarView: View {
             }
         }
         .frame(width: size, height: size)
-        .background(Self.fallbackFill)
+        .background(fill)
         .clipShape(Circle())
     }
 

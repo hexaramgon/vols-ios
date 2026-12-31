@@ -60,8 +60,7 @@ final class URLAudioPlayer {
     /// units switch (see `applyEffects`).
     private var effectsFadeTask: Task<Void, Never>?
     private var pendingEffects: AudioEffects?
-    private static let fadeDuration: TimeInterval = 0.03
-    private static let fadeSteps = 6
+    private static let fadeDuration: TimeInterval = 0.06
     /// De-click on seeks: the same hard cut happens when playing audio jumps
     /// to a new spot, so a playing seek dips the volume out, moves, and fades
     /// back in. Seeks landing during the dip just retarget it (rapid ±5 taps
@@ -130,6 +129,16 @@ final class URLAudioPlayer {
     /// The position was moved while paused: resume must start from
     /// `pausedAtTime`, not continue the paused frame.
     private var seekedWhilePaused = false
+    /// Our own pause PAUSED the engine (not stopped it) and nothing has
+    /// disturbed it since: its prepared resources — and the player node's
+    /// scheduled audio — are intact, so Play just carries on from the
+    /// paused frame. Anything that can stop the engine behind our back
+    /// (interruption, reconfiguration, media reset, a teardown) clears it.
+    private var engineSoftPaused = false
+    /// After a pause, the engine's output keeps running a few seconds before
+    /// it idles (see finishPause) — so a quick pause → play is instant.
+    private var engineIdleTask: Task<Void, Never>?
+    private static let engineIdleDelayNanos: UInt64 = 3_000_000_000
     private var isVideoMode = false
     private(set) var currentURL: URL?
     private(set) var duration: TimeInterval = 0
@@ -486,18 +495,27 @@ final class URLAudioPlayer {
         // Still loading — playback will start automatically once it's ready.
         guard !isBuffering else { return }
         resumeAudio()
-        if isVideoMode {
-            // The resume point, not a fresh reading (see `jump`).
-            syncVideoPlayback(at: elapsedTime)
+        if isVideoMode, akPlayer.isPlaying {
+            // The picture paused where the audio did (finishPause): just play
+            // it. A seek here re-decoded it, and the video visibly jumped on
+            // every resume. (Scrubbing while paused already moves the picture
+            // — seek(to:) — and coming back from the background resyncs it.)
+            if let vp = videoPlayer, vp.currentItem != nil {
+                vp.play()
+                syncVideoRate()
+            } else {
+                // The resume point, not a fresh reading (see `jump`).
+                syncVideoPlayback(at: elapsedTime)
+            }
         }
     }
 
     func pause() {
         shouldPlayWhenReady = false
+        // The picture stops with the sound — when the fade-out ends
+        // (finishPause), not at the tap — so the two stay on the same frame
+        // and Play just resumes both.
         pauseAudio()
-        if isVideoMode {
-            videoPlayer?.pause()
-        }
     }
 
     func stop() {
@@ -846,8 +864,13 @@ private extension URLAudioPlayer {
         // next track started — the ramp always ends audible.)
         fadeInTask?.cancel()
         fadeInTask = nil
+        // Paused moments ago: the output is still running — don't idle it.
+        engineIdleTask?.cancel()
+        engineIdleTask = nil
         mixer.volume = 0
         let engineWasRunning = engine.avEngine.isRunning
+        let softPaused = engineSoftPaused && !engineWasRunning
+        engineSoftPaused = false
         do {
             if !engineWasRunning {
                 try engine.start()
@@ -855,23 +878,35 @@ private extension URLAudioPlayer {
         } catch {
             debugLog("URLAudioPlayer: Engine start failed – \(error)")
         }
+        // No output (a call holds the audio, a route is going away): starting
+        // a node on a stopped engine throws an Objective-C exception Swift
+        // can't catch. Stay paused at this spot; the next Play tries again.
+        guard engine.avEngine.isRunning else {
+            shouldPlayWhenReady = false
+            delegate?.urlAudioPlayerCouldNotResume(self)
+            return
+        }
 
-        // Standard resume: a paused player continues from its paused frame
-        // instantly — no file reload, no seek, no stutter. Only while the
-        // engine kept running, though: stopping it (every finished pause, an
-        // interruption) releases its prepared resources, and that can drop
-        // the node's scheduled audio. AudioKit's resume() can't tell — it
-        // marks the node playing either way — so it would "play" an empty
-        // schedule: position ticking, no sound, and nothing for a later
-        // resume to notice.
-        if engineWasRunning, akPlayer.status == .paused, !seekedWhilePaused {
+        // The plain resume: the paused node carries on from its paused frame
+        // and fades straight in — nothing rescheduled (that clicked), no
+        // silent lead-in (that skipped). Valid while the engine kept running
+        // or was only paused by us (finishPause): either way the node's
+        // schedule is intact. An engine that says it's running but renders
+        // nothing takes the reload below, which revives it first.
+        if engineWasRunning ? !outputStalled : softPaused, akPlayer.status == .paused, !seekedWhilePaused {
             akPlayer.resume()
             installCompletionHandler()
+            seekedWhilePaused = false
+            pausedAtTime = nil
+            trustPosition(elapsedTime)
+            fadeInTask = Task { [weak self] in await self?.rampMixer(to: 1) }
+            startProgressUpdates()
+            return
         }
         seekedWhilePaused = false
 
-        // Otherwise (the engine had stopped, or the position moved while
-        // paused): schedule the file again from where we were.
+        // Otherwise (the engine was stopped behind our back, or you scrubbed
+        // while paused): schedule the file again from where we were.
         if !akPlayer.isPlaying, let savedTime = pausedAtTime, let fileURL = loadedFileURL {
             akPlayer.completionHandler = nil
             do {
@@ -914,15 +949,11 @@ private extension URLAudioPlayer {
                 emitProgress()
             }
         }
-        // A system interruption (another app taking audio) stops the engine
-        // BEFORE we're notified — by the time this pause runs, currentTime may
-        // have already snapped to 0. Fall back to the last ticked position so
-        // resume doesn't restart the track from the beginning.
-        let current = audioPosition
-        pausedAtTime = current > 0 ? current : elapsedTime
         // Exact paused frame (the last tick can be ~0.1s behind) — resume
-        // lines the video up to it.
-        if let pausedAtTime { elapsedTime = pausedAtTime }
+        // lines the video up to it. (A system interruption stops the engine
+        // BEFORE we're notified; `audioPosition` is the last tick then.)
+        elapsedTime = audioPosition
+        pausedAtTime = elapsedTime
         // The completion handler is disarmed because an engine teardown mid-pause can
         // fire it spuriously (phantom "track finished" → auto-skip); resume re-arms it.
         akPlayer.completionHandler = nil
@@ -956,14 +987,43 @@ private extension URLAudioPlayer {
 
     /// The actual stop behind a pause, once the audio is silent.
     private func finishPause() {
+        // Where it actually stopped (the fade-out ran on past the tap): the
+        // spot Play carries on from, so the timeline reads true.
+        let stoppedAt = audioPosition
         akPlayer.pause()
-        // Stop the engine so the audio session goes IDLE and iOS shows the lock-screen
-        // controls as PAUSED. A running engine keeps the session "active/playing" — the
-        // exact reason track SWITCHES keep it running (via a different path that doesn't
-        // call pauseAudio) to avoid a paused flash. On a real user/interruption pause we
-        // WANT paused, so we stop it. resumeAudio restarts the engine; if stopping drops
-        // the queued audio, its fallback reloads + seeks back to `pausedAtTime`.
-        engine.stop()
+        if isVideoMode { videoPlayer?.pause() }
+        if stoppedAt > 0, pausedAtTime != nil, !seekedWhilePaused {
+            pausedAtTime = stoppedAt
+            elapsedTime = stoppedAt
+            emitProgress()
+        }
+        // Halt the engine's IO so the audio session goes IDLE and iOS shows the
+        // lock-screen controls as PAUSED. A running engine keeps the session
+        // "active/playing" — the exact reason track SWITCHES keep it running (via
+        // a different path that doesn't call pauseAudio) to avoid a paused flash.
+        //
+        // PAUSE it, not stop: stop() released the engine's prepared resources
+        // and could drop the node's scheduled audio, so every Play had to
+        // restart the engine (often twice — the fresh output read as
+        // "stalled"), reload the file and reschedule it before a sound came
+        // out: the gap after every pause. A paused engine keeps all of that,
+        // and resumeAudio just starts it and carries on from the paused frame.
+        //
+        // Not at once, though: restarting the output (worse over Bluetooth)
+        // is what Play waited on — and it ran on the main thread, holding
+        // the tap's feedback back with it. The output keeps running a few
+        // seconds (silent: the node is paused), so a quick pause → play just
+        // resumes the node; only a pause that lasts idles the engine, and the
+        // lock screen shows paused from then.
+        engineIdleTask?.cancel()
+        engineIdleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.engineIdleDelayNanos)
+            guard let self, !Task.isCancelled else { return }
+            self.engineIdleTask = nil
+            guard self.engine.avEngine.isRunning, !self.akPlayer.isPlaying else { return }
+            self.engine.avEngine.pause()
+            self.engineSoftPaused = true
+        }
     }
 
     func seekAudio(to time: TimeInterval) {
@@ -979,7 +1039,10 @@ private extension URLAudioPlayer {
         // A seek to (or past) the end is the track finishing. AudioKit would just
         // stop the player — no completion — leaving it "playing" at the end in
         // silence, and the queue never moved on.
-        if duration > 0, time >= duration - 0.25 {
+        // Never 0, though: that's a restart. In a clip of 0.25s or less every
+        // spot is "the end", and a looping one finished → restarted → finished
+        // without end.
+        if duration > 0, time > 0, time >= duration - 0.25 {
             _ = cancelSeekFade()
             stopPlayerNode()
             elapsedTime = duration
@@ -1091,11 +1154,15 @@ private extension URLAudioPlayer {
     /// read as the file's END (clamped) for the whole segment, while the
     /// audio played on where it was — the scrubber / waveform sat at the end
     /// and the video went out of sync.
+    ///
+    /// The node has no clock while the output isn't rendering (interruption,
+    /// reconfiguration, just restarted): the last known position stands. It
+    /// used to count as "played 0s", which rewound to the segment's start.
     var audioPosition: TimeInterval {
         switch akPlayer.status {
         case .playing:
-            let played = max(0, akPlayer.playerTime ?? 0)
-            let t = segmentStart + played
+            guard !outputStalled, let played = akPlayer.playerTime else { return elapsedTime }
+            let t = segmentStart + max(0, played)
             return duration > 0 ? min(t, duration) : t
         default:
             return elapsedTime
@@ -1105,6 +1172,7 @@ private extension URLAudioPlayer {
     /// Restarts a stalled engine so its output renders again.
     func reviveEngineIfStalled() throws {
         guard outputStalled else { return }
+        engineSoftPaused = false
         debugLog("URLAudioPlayer: output stalled — restarting the engine")
         engine.stop()
         try engine.start()
@@ -1135,6 +1203,9 @@ private extension URLAudioPlayer {
         fadeInTask?.cancel()
         fadeInTask = nil
 
+        engineSoftPaused = false
+        engineIdleTask?.cancel()
+        engineIdleTask = nil
         if stopEngine {
             fadeOutTask?.cancel()
             fadeOutTask = nil
@@ -1203,16 +1274,24 @@ private extension URLAudioPlayer {
         max(0.02, AVAudioSession.sharedInstance().ioBufferDuration * 2)
     }
 
-    /// Steps the mixer volume to `target` over `fadeDuration`. A cancelled ramp
-    /// leaves the volume wherever it got to (the canceller sets it).
+    /// Fades the mixer volume to `target` over `fadeDuration`. A cancelled
+    /// ramp leaves the volume wherever it got to (the canceller sets it).
+    ///
+    /// The volume only changes in steps, and every step is a tiny jump in
+    /// the waveform — big ones click. So: small steps (every ~2ms, each set
+    /// from the real time elapsed, so a late wake-up can't make a big jump)
+    /// along a smooth curve.
     func rampMixer(to target: AUValue) async {
         let start = mixer.volume
-        let steps = Self.fadeSteps
-        let stepNanos = UInt64(Self.fadeDuration / Double(steps) * 1_000_000_000)
-        for step in 1 ... steps {
-            try? await Task.sleep(nanoseconds: stepNanos)
+        let began = CACurrentMediaTime()
+        while true {
+            try? await Task.sleep(nanoseconds: 2_000_000)
             if Task.isCancelled { return }
-            mixer.volume = start + (target - start) * AUValue(step) / AUValue(steps)
+            let t = min(1, (CACurrentMediaTime() - began) / Self.fadeDuration)
+            // Smoothstep: eases in and out, no corner at either end.
+            let eased = AUValue(t * t * (3 - 2 * t))
+            mixer.volume = start + (target - start) * eased
+            if t >= 1 { return }
         }
     }
 }
@@ -1256,6 +1335,7 @@ private extension URLAudioPlayer {
             Task { @MainActor [weak self] in self?.emitProgress() }
         }
     }
+
 
     /// Playing, but the output hasn't rendered for half a second: restart the engine and carry on from there,
     /// instead of sitting "playing" in silence (and failing the next seek).
@@ -1457,6 +1537,9 @@ protocol URLAudioPlayerDelegate: AnyObject {
     func urlAudioPlayerDidFinishPlaying(_ player: URLAudioPlayer)
     /// The current URL couldn't be downloaded, decoded or started.
     func urlAudioPlayerDidFail(_ player: URLAudioPlayer)
+    /// Play was pressed but the audio output couldn't start; still paused at
+    /// the same spot, with the track loaded.
+    func urlAudioPlayerCouldNotResume(_ player: URLAudioPlayer)
 }
 
 public struct PlaybackProgress: Equatable, Sendable {
@@ -1466,5 +1549,15 @@ public struct PlaybackProgress: Equatable, Sendable {
     public init(elapsedTime: TimeInterval, duration: TimeInterval) {
         self.elapsedTime = elapsedTime
         self.duration = duration
+    }
+}
+
+extension URLAudioPlayer {
+    /// Something may have stopped the engine behind our back (an
+    /// interruption, a reconfiguration, a media-server reset, a lost
+    /// route): the next Play takes the full reload path instead of trusting
+    /// the paused schedule.
+    func invalidateSoftPause() {
+        engineSoftPaused = false
     }
 }

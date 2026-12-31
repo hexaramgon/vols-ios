@@ -23,7 +23,6 @@ public struct ApiFeedTrack: Codable, Sendable, Identifiable {
     public let streams: Int?
     public let hasVisual: Bool?
     public let durationMs: Int?
-    public let genre: String?
     public let lookingForCollab: Bool?
 }
 
@@ -52,7 +51,6 @@ public extension ApiFeedTrack {
         streams = try c.decodeIfPresent(Int.self, forKey: .streams)
         hasVisual = try c.decodeIfPresent(Bool.self, forKey: .hasVisual)
         durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
-        genre = try c.decodeIfPresent(String.self, forKey: .genre)
         lookingForCollab = try c.decodeIfPresent(Bool.self, forKey: .lookingForCollab)
     }
 }

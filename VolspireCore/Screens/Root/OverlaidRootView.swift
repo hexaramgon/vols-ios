@@ -147,6 +147,8 @@ struct OverlaidRootView: View {
             .overlay(alignment: .top) { PushBannerHost() }
             // First-visit section explainers (IntroModal.swift), over everything.
             .overlay { IntroModalHost() }
+            // The first-visit walkthrough's lit step (IntroModal.swift).
+            .overlay { TourHost() }
             .environment(conversationState)
             .environment(avatarPreview)
             .onReceive(NotificationCenter.default.publisher(for: .ownContentPosted)) { note in
@@ -198,15 +200,31 @@ struct OverlaidRootView: View {
                 playerController.pendingCollapse = false
             }
             .onChange(of: playerController.pendingExpand) { _, expand in
-                guard expand else { return }
-                // Tapping a workspace file opens straight into the (comments) player.
-                withAnimation(.playerExpandAnimation) { expandSheet = true }
-                playerController.pendingExpand = false
+                if expand { expandWhenLoaded() }
+            }
+            // A request made while the track was still loading lands now.
+            .onChange(of: playerController.hasMedia) { _, _ in
+                if playerController.pendingExpand { expandWhenLoaded() }
             }
     }
 }
 
 private extension OverlaidRootView {
+    /// Opens the full player for a `pendingExpand` request (a workspace file,
+    /// Explore's Spotlight "Play", the portfolio grid). Callers often ask
+    /// right as they START a track, before it's loaded: expanding then grew
+    /// the player out of a mini player that hadn't mounted or been laid out,
+    /// leaving it stuck part-way (the page showing through until a touch
+    /// re-laid it out). So: with nothing loaded, wait for the track; then let
+    /// the mini player lay out for one runloop turn before expanding.
+    func expandWhenLoaded() {
+        guard playerController.pendingExpand, playerController.hasMedia else { return }
+        playerController.pendingExpand = false
+        DispatchQueue.main.async {
+            withAnimation(.playerExpandAnimation) { expandSheet = true }
+        }
+    }
+
     /// The track About dialog (glass card over the expanded player) — mounted
     /// here so the material genuinely blurs what's behind it.
     @ViewBuilder
@@ -618,6 +636,11 @@ extension Notification.Name {
     static let navigateToProfile = Notification.Name("navigateToProfile")
     /// Opens a New post create flow; `object` is its id (RootTabView).
     static let openNewPost = Notification.Name("openNewPost")
+    /// Switches to the Board tab (Explore's "Go to Board").
+    static let selectBoardTab = Notification.Name("selectBoardTab")
+    /// A meetup notification that has no page of its own (an application
+    /// decided): show the Meetups tab.
+    static let selectMeetupsTab = Notification.Name("selectMeetupsTab")
     /// The signed-in user saved Edit Profile — own-profile screens refetch.
     static let ownProfileUpdated = Notification.Name("ownProfileUpdated")
     /// Posted after the signed-in user publishes content (track upload, collab

@@ -487,7 +487,8 @@ private extension MarketplaceDetailScreen {
                         showOptions = false
                     }
                 }
-                if case let .pack(p) = item, dependencies.authManager.currentUserId != nil {
+                // Hidden behind FeatureFlags.saving.
+                if FeatureFlags.saving, case let .pack(p) = item, dependencies.authManager.currentUserId != nil {
                     let saved = packsStore.isSaved(p.packId)
                     OptionSheetRow(icon: saved ? .bookmarkFill : .bookmark, title: saved ? "Saved" : "Save") {
                         showOptions = false
@@ -503,7 +504,8 @@ private extension MarketplaceDetailScreen {
                         pendingDownload = true
                         showOptions = false
                     }
-                    if dependencies.authManager.currentUserId != nil {
+                    // Hidden behind FeatureFlags.addToWorkspace.
+                    if FeatureFlags.addToWorkspace, dependencies.authManager.currentUserId != nil {
                         OptionSheetRow(icon: .folderPlus, title: "Add to folder") {
                             pendingAddToWorkspace = true
                             showOptions = false
@@ -747,7 +749,7 @@ private extension MarketplaceDetailScreen {
                 // Paid (full marketplace only): checkout isn't wired.
                 HeroCapsuleButton("Creator", icon: .user, primary: true, compact: compact) { router.navigateToProfile(userId: id) }
             }
-            if freePackId != nil, dependencies.authManager.currentUserId != nil {
+            if FeatureFlags.addToWorkspace, freePackId != nil, dependencies.authManager.currentUserId != nil {
                 HeroCapsuleButton("Folder", icon: .folderPlus, primary: true, compact: compact) { showFolderPicker = true }
                     .accessibilityLabel("Add to folder")
             } else {

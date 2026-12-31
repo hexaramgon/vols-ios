@@ -70,7 +70,6 @@ extension UploadTrackScreen {
 
     var detailsComplete: Bool {
         !viewModel.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !viewModel.genre.isEmpty
             && viewModel.coverData != nil
     }
 
@@ -78,7 +77,7 @@ extension UploadTrackScreen {
         switch step {
         case 0: return (viewModel.mediaAttached || viewModel.isProcessingVideo) && pickOnThisSide
             ? nil : "Pick a video or a file to continue"
-        case 1: return detailsComplete ? nil : "Add a cover, title, and genre to continue"
+        case 1: return detailsComplete ? nil : "Add a cover and title to continue"
         default:
             if viewModel.isProcessingVideo {
                 let pct = Int(viewModel.videoProcessingProgress * 100)

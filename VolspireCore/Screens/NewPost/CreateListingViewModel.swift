@@ -40,6 +40,11 @@ final class CreateListingViewModel {
     var description: String = ""
     var tags: [String] = []
     var attachments: [AudioClipDraft] = []
+    /// Kept out of the Board / Explore feeds and search (still on your
+    /// profile and by link) — like hiding an AI track from discovery.
+    var hiddenFromDiscovery = false
+    /// False when the listing being edited came without that setting.
+    private var knowsHidden = true
     var uploadState: UploadState = .idle
 
     /// Server-enforced limits (mirror the create_listing / update_listing RPC).
@@ -62,6 +67,7 @@ final class CreateListingViewModel {
     private struct Snapshot: Equatable {
         struct Clip: Equatable { let title: String, existingFileUrl: String?, hasNewFile: Bool }
         let category: String, title: String, description: String, tags: [String], clips: [Clip]
+        let hidden: Bool
     }
     private var original: Snapshot?
     private var current: Snapshot {
@@ -72,7 +78,8 @@ final class CreateListingViewModel {
                  clips: attachments.map {
                      .init(title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines),
                            existingFileUrl: $0.existingFileUrl, hasNewFile: $0.data != nil)
-                 })
+                 },
+                 hidden: hiddenFromDiscovery)
     }
     /// Always true for a new listing.
     var hasChanges: Bool { original == nil || current != original }
@@ -113,6 +120,8 @@ final class CreateListingViewModel {
         title = listing.title
         description = listing.description ?? ""
         tags = listing.tags ?? []
+        hiddenFromDiscovery = listing.hiddenFromDiscovery ?? false
+        knowsHidden = listing.hiddenFromDiscovery != nil
         attachments = listing.attachments.map { att in
             AudioClipDraft(title: att.title ?? "", existingFileUrl: att.fileUrl)
         }
@@ -170,6 +179,12 @@ final class CreateListingViewModel {
                     guard draft.existingFileUrl != nil || draft.data != nil else { return nil }
                     return .init(title: t, existingFileUrl: draft.existingFileUrl, data: draft.data, fileName: draft.fileName)
                 }
+                // Opened from a copy that doesn't say whether it's hidden, and the
+                // switch wasn't touched: keep what the server has.
+                var hidden: Bool? = hiddenFromDiscovery
+                if !knowsHidden, hiddenFromDiscovery == original?.hidden {
+                    hidden = try await supabaseService.getListing(listingId: editingListingId).hiddenFromDiscovery
+                }
                 try await supabaseService.updateListing(
                     listingId: editingListingId,
                     userId: userId,
@@ -177,7 +192,8 @@ final class CreateListingViewModel {
                     title: trimmedTitle,
                     description: desc,
                     tags: tags,
-                    attachments: edits
+                    attachments: edits,
+                    hiddenFromDiscovery: hidden
                 )
                 newListingId = nil
             } else {
@@ -187,7 +203,8 @@ final class CreateListingViewModel {
                     title: trimmedTitle,
                     description: desc,
                     tags: tags,
-                    attachments: uploads
+                    attachments: uploads,
+                    hiddenFromDiscovery: hiddenFromDiscovery
                 )
             }
             uploadState = .success

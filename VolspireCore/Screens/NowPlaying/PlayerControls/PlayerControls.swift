@@ -33,6 +33,9 @@ struct PlayerControls: View {
     @State private var measureWork: DispatchWorkItem?
     /// Track "…" options sheet (see PlayerTrackOptions.swift).
     @State private var showTrackOptions = false
+    /// The credits sheet, from the artist line (swipe-only player — its
+    /// facepile became the Comments button).
+    @State private var showCredits = false
     /// Measured transport-buttons height (they leave the stack when minimized).
     @State private var buttonsHeight: CGFloat = 0
 
@@ -52,10 +55,16 @@ struct PlayerControls: View {
                         measureWork?.cancel()
                         // Only the FULL transport's height feeds the raised
                         // inset — the compact (minimized) one is shorter, and
-                        // recording it made the restore aim too high, then
-                        // re-measure and jump. Minimized uses a fixed inset.
-                        guard !minimized, h > 0, abs(h - transportHeight) > 1 else { return }
-                        let work = DispatchWorkItem { transportHeight = h }
+                        // recording it as-is made the restore aim too high,
+                        // then re-measure and jump. Minimized, the full height
+                        // is the compact one plus the folded buttons and their
+                        // gap (the same relation `titleDrop` rests on) — the
+                        // swipe-only player is never un-minimized, so this is
+                        // its only measurement.
+                        guard h > 0, !minimized || buttonsHeight > 0 else { return }
+                        let full = minimized ? h + buttonsHeight + spacing : h
+                        guard abs(full - transportHeight) > 1 else { return }
+                        let work = DispatchWorkItem { transportHeight = full }
                         measureWork = work
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
                     }
@@ -73,7 +82,9 @@ struct PlayerControls: View {
             }
             .animation(.easeInOut(duration: 0.3), value: minimized)
             .onChange(of: titleDrop(controlsHeight: geo.size.height, spacing: spacing), initial: true) { _, drop in
-                guard !minimized, !commentsOpen, buttonsHeight > 0 else { return }
+                // Reported in either state: `titleDrop` is the full layout vs
+                // the minimized one, whichever is showing.
+                guard !commentsOpen, buttonsHeight > 0 else { return }
                 onTitleDrop(drop)
             }
         }
@@ -211,6 +222,11 @@ private extension PlayerControls {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Queue")
+        // Hidden (FeatureFlags.playerQueueButton), its slot kept so the
+        // Comments pill stays centered.
+        .opacity(FeatureFlags.playerQueueButton ? 1 : 0)
+        .allowsHitTesting(FeatureFlags.playerQueueButton)
+        .accessibilityHidden(!FeatureFlags.playerQueueButton)
     }
 
     /// A text "Comments" pill button that opens the comments panel.
@@ -268,6 +284,13 @@ private extension PlayerControls {
                         .playerOverlayShadow(overlayShadow)
                         .contentShape(.rect)
                         .onTapGesture {
+                            // Swipe-only player: the credits sheet (the old
+                            // facepile's), once this track's people are in.
+                            if FeatureFlags.swipeOnlyPlayer, model.currentFileId == nil,
+                               !model.creditPeople.isEmpty {
+                                showCredits = true
+                                return
+                            }
                             // Resolves for workspace files too (their uploader),
                             // not just tracks with loaded detail.
                             if let userId = model.currentArtistUserId {
@@ -291,9 +314,18 @@ private extension PlayerControls {
             // available for files (it used to be hidden with the credits, so a
             // speed carried over from a track couldn't be changed back).
             HStack(spacing: 18) {
-                PlayerCreditsFacepile()
-                    .opacity(model.currentFileId == nil ? 1 : 0)
-                    .allowsHitTesting(model.currentFileId == nil)
+                // Swipe-only player: a Comments button takes the credits
+                // facepile's place (the action row with the Comments pill is
+                // tucked away there). Credits stay reachable from the info strip's About sheet.
+                Group {
+                    if FeatureFlags.swipeOnlyPlayer {
+                        titleCommentsButton
+                    } else {
+                        PlayerCreditsFacepile()
+                    }
+                }
+                .opacity(model.currentFileId == nil ? 1 : 0)
+                .allowsHitTesting(model.currentFileId == nil)
                 fxButton
             }
             // The fx glyph is centred in a 32pt circle; pull the pair in so its
@@ -302,6 +334,12 @@ private extension PlayerControls {
             .padding(.trailing, ViewConst.playerCardPaddings - 3)
         }
         .playerTrackOptions(isPresented: $showTrackOptions)
+        .sheet(isPresented: $showCredits) {
+            PlayerCreditsSheet(people: model.creditPeople) { userId in
+                // Collapse the player and push the person's profile.
+                model.pendingProfileNavigation = userId
+            }
+        }
     }
 
     /// "@name" for a username (they never contain spaces); anything else
@@ -310,6 +348,23 @@ private extension PlayerControls {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, !trimmed.contains(" "), !trimmed.hasPrefix("@") else { return name }
         return "@\(trimmed)"
+    }
+
+    /// Opens the comments panel (swipe-only player), in the facepile's slot:
+    /// 26pt like the fx glyph beside it, the facepile's 34pt row height so
+    /// the title row doesn't move.
+    var titleCommentsButton: some View {
+        Button { onComment() } label: {
+            LucideIcon(.messageCircle, size: 26)
+                .foregroundStyle(Color.white)
+                .frame(width: 32, height: 34)
+                .playerOverlayShadow(overlayShadow)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // The walkthrough's second step lights this.
+        .tourAnchor(.comments)
+        .accessibilityLabel(commentsOpen ? "Close comments" : "Comments")
     }
 
     /// Audio-effects button — same `SlidersHorizontal` icon the web app uses.

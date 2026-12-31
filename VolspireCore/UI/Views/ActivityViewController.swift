@@ -83,7 +83,11 @@ enum AttachmentDownloads {
     /// per-download folder, never a prefix on the name. The name is sender-
     /// controlled, so only its last path component is used (no `..` escapes).
     static func toTempFile(_ url: URL, name: String?, fallback: String = "attachment") async throws -> URL {
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await URLSession.shared.data(from: url)
+        // An expired link answers with an error page, not the file.
+        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("downloads", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

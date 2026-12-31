@@ -35,11 +35,26 @@ final class CreateReleaseViewModel {
         /// Set once the track exists: a retry then only re-runs the "add to
         /// release" step instead of uploading a duplicate track.
         var trackId: String?
+        /// What the posted track was given, so a retry can bring it in line
+        /// with changes made since.
+        var posted: Look?
+    }
+
+    /// The settings a release shares with its tracks.
+    struct Look: Equatable {
+        var visibility: String
+        var coverFileName: String?
+    }
+
+    /// The release's own details, as last saved.
+    private struct Details: Equatable {
+        var title: String
+        var description: String
+        var look: Look
     }
 
     var title = ""
     var description = ""
-    var genre = ""
     var visibility = "public"
     var rows: [Row] = []
     /// Files that bounced on pick (unsupported / unreadable).
@@ -53,6 +68,9 @@ final class CreateReleaseViewModel {
 
     /// Set once the release exists, so a retry only re-runs the failed rows.
     private var releaseId: String?
+    private var savedDetails: Details?
+    /// Picked files still being copied — publishing waits for them.
+    private var stagingCount = 0
     /// The rows' temp copies, deleted when this view model goes away
     /// (published or abandoned). Not tied to the view's disappear — the cover
     /// cropper's full-screen cover fires that mid-flow.
@@ -70,11 +88,11 @@ final class CreateReleaseViewModel {
     }
 
     /// Tracks are optional — a release can go up empty to announce it, and
-    /// tracks get added later from its page. Genre only matters for tracks.
+    /// tracks get added later from its page.
     var canPublish: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && cover.data != nil
-            && (rows.isEmpty || !genre.isEmpty)
+            && stagingCount == 0
             && rows.allSatisfy { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
@@ -82,7 +100,7 @@ final class CreateReleaseViewModel {
         if cover.data == nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Add a cover and title to publish"
         }
-        if !rows.isEmpty, genre.isEmpty { return "Pick a genre for the tracks" }
+        if stagingCount > 0 { return "Adding your tracks…" }
         if rows.contains(where: { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             return "Every track needs a title"
         }
@@ -90,15 +108,20 @@ final class CreateReleaseViewModel {
     }
 
     /// "Publish" / "Retry failed" once some rows are in.
-    var ctaTitle: String { releaseId == nil ? "Publish Release" : "Retry Failed Tracks" }
+    var ctaTitle: String {
+        if releaseId == nil { return "Publish Release" }
+        return rows.contains { $0.status != .done } ? "Retry Failed Tracks" : "Try Again"
+    }
 
     func setCover(_ image: UIImage) { cover.set(image) }
 
     /// Stages each picked file to temp storage off the main thread, checking
     /// only its first bytes (the format sniff) — never loading it whole.
     func addFiles(_ urls: [URL]) {
+        stagingCount += urls.count
         Task {
             for url in urls {
+                defer { stagingCount -= 1 }
                 let name = url.lastPathComponent
                 do {
                     let staged = try await Task.detached(priority: .userInitiated) { () throws -> URL? in
@@ -156,15 +179,19 @@ final class CreateReleaseViewModel {
         defer { isPublishing = false }
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let look = Look(visibility: visibility, coverFileName: cover.fileName)
+        let details = Details(title: trimmedTitle, description: description, look: look)
         if releaseId == nil {
             do {
                 releaseId = try await library.createRelease(
                     title: trimmedTitle,
                     description: description,
                     visibility: visibility,
-                    releaseDate: nil,
-                    coverData: cover.data
+                    releaseDate: nil
                 )
+                // The cover goes up in the update below, where a failure shows.
+                savedDetails = details
+                savedDetails?.look.coverFileName = nil
             } catch {
                 debugLog("[CreateReleaseVM] create: \(error)")
                 publishError = "Couldn't create the release. Please try again."
@@ -173,12 +200,42 @@ final class CreateReleaseViewModel {
         }
         guard let releaseId else { return }
 
+        // The cover, and on a retry whatever was edited since — on the release
+        // and on the tracks already posted (Public → Private must reach both).
+        do {
+            if savedDetails != details {
+                try await library.updateRelease(
+                    releaseId: releaseId, title: trimmedTitle, description: description,
+                    visibility: visibility, releaseDate: nil, clearReleaseDate: false,
+                    coverData: savedDetails?.look.coverFileName == cover.fileName ? nil : cover.data
+                )
+                savedDetails = details
+            }
+            for index in rows.indices {
+                guard let trackId = rows[index].trackId, rows[index].posted != look else { continue }
+                let newCover = rows[index].posted?.coverFileName != look.coverFileName
+                try await service.updateTrack(
+                    trackId: trackId,
+                    title: rows[index].title.trimmingCharacters(in: .whitespacesAndNewlines),
+                    description: nil, visibility: look.visibility, tags: nil,
+                    coverData: newCover ? cover.data : nil,
+                    coverFileName: newCover ? cover.fileName : nil,
+                    userId: userId
+                )
+                rows[index].posted = look
+            }
+        } catch {
+            debugLog("[CreateReleaseVM] update: \(error)")
+            publishError = "Couldn't save the release's details. Please try again."
+            return
+        }
+
         // Every remaining track starts at once: each is one background upload
         // job that also adds the track to the release, so a publish cut off
         // by the app closing still finishes (on the next launch at worst).
         let pending = rows.indices.filter { rows[$0].status != .done }
         for index in pending { rows[index].status = .uploading }
-        let genre = genre, visibility = visibility, service = service
+        let visibility = visibility, service = service
         let coverData = cover.data, coverFileName = cover.fileName
         await withTaskGroup(of: (Int, Result<String, Error>).self) { group in
             for index in pending {
@@ -196,7 +253,6 @@ final class CreateReleaseViewModel {
                             userId: userId,
                             title: row.title.trimmingCharacters(in: .whitespacesAndNewlines),
                             description: nil,
-                            genre: genre,
                             visibility: visibility,
                             mediaFile: row.fileURL,
                             mediaFileName: row.fileName,
@@ -221,12 +277,14 @@ final class CreateReleaseViewModel {
                 switch result {
                 case .success(let trackId):
                     rows[index].trackId = trackId
+                    rows[index].posted = look
                     rows[index].status = .done
                 case .failure(let error):
                     debugLog("[CreateReleaseVM] track \(rows[index].fileName): \(error)")
                     // The track exists; a retry only re-runs the add.
                     if let notAdded = error as? SupabaseService.TrackNotAddedToRelease, !notAdded.trackId.isEmpty {
                         rows[index].trackId = notAdded.trackId
+                        rows[index].posted = look
                     }
                     rows[index].status = .failed("Upload failed")
                 }
@@ -278,7 +336,6 @@ struct CreateReleaseScreen: View {
     @State private var showCoverPicker = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var coverCropTarget: CropTarget?
-    @State private var showGenrePicker = false
     @State private var showAudioPicker = false
 
     var body: some View {
@@ -301,7 +358,6 @@ struct CreateReleaseScreen: View {
                         ComposerStoryField(text: $viewModel.description,
                                            prompt: "What's this release about?", limit: InputLimits.releaseDescription)
                     }
-                    detailRows
                     tracksSection
                     // Same as a track's step 3: the pills inline, with a hint.
                     VStack(alignment: .leading, spacing: 14) {
@@ -316,6 +372,8 @@ struct CreateReleaseScreen: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
                 .padding(.bottom, 24)
+                // A change made mid-upload wouldn't be part of it.
+                .allowsHitTesting(!viewModel.isPublishing)
             }
             .scrollDismissesKeyboard(.interactively)
             .tapToDismissKeyboard()
@@ -332,7 +390,6 @@ struct CreateReleaseScreen: View {
         .background(Color.vBase.ignoresSafeArea())
         .task { viewModel.library = libraryStore }
         .photosPicker(isPresented: $showCoverPicker, selection: $selectedPhoto, matching: .images)
-        .sheet(isPresented: $showGenrePicker) { GenrePickerSheet(genre: $viewModel.genre) }
 
         // Own isolated view (two importers / an importer next to a cover on
         // one view shadow each other — see UploadTrackScreen).
@@ -369,17 +426,6 @@ struct CreateReleaseScreen: View {
     }
 
     // MARK: Sections
-
-    /// Genre — only matters once there are tracks.
-    private var detailRows: some View {
-        ComposerRowGroup {
-            ComposerRow(
-                icon: .music2, title: "Genre",
-                value: viewModel.genre.isEmpty ? (viewModel.rows.isEmpty ? "For the tracks" : "Required") : viewModel.genre,
-                placeholder: viewModel.genre.isEmpty
-            ) { showGenrePicker = true }
-        }
-    }
 
     /// The tracklist: numbered rows (title editable in place, status,
     /// reorder / remove) in one card, "Add tracks" as its last row.

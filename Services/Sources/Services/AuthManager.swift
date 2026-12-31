@@ -95,11 +95,18 @@ public final class AuthManager {
         if lower.contains("error sending") {
             return "We couldn't send the verification email just now. Wait a moment and try again."
         }
+        if lower.contains("only request this after") {
+            return "We just sent you a code — check your inbox, or wait a few seconds before asking for another."
+        }
+        if lower.contains("email rate limit") {
+            return "We can't send emails right now. Try again in a little while."
+        }
         if lower.contains("rate limit") || lower.contains("once every") || lower.contains("too many") {
             return "Too many attempts — give it a minute and try again."
         }
+        // Supabase answers a mistyped code and an old one the same way.
         if lower.contains("expired") {
-            return "That code expired — request a new one."
+            return "That code is wrong or has expired. Check it, or request a new one."
         }
         // Leaked-password protection (Auth → Attack Protection): "Password is
         // known to be weak and easy to guess…". Same copy as the web app.
@@ -180,11 +187,22 @@ public final class AuthManager {
         return state == .authenticated(userId: userId) || state == .needsProfile(userId: userId)
     }
 
+    /// Still signed in as `userId`. The checks below take a network
+    /// round-trip, and the user can sign out in the meantime.
+    private func isCurrentSession(_ userId: String) -> Bool {
+        client.auth.currentSession?.lowercasedUserId == userId
+    }
+
     private func applyAccountStatus(userId: String) async {
-        switch await accountStatus() {
+        let status = await accountStatus()
+        // Signed out (or switched account) while this ran: the answer is about
+        // a session that's gone, and must not open the app again.
+        guard isCurrentSession(userId) else { return }
+        switch status {
         case .active:
             if state != .authenticated(userId: userId) {
                 await APICache.shared.clear()
+                guard isCurrentSession(userId) else { return }
                 willOpenAccount?()
             }
             state = .authenticated(userId: userId)
@@ -220,7 +238,7 @@ public final class AuthManager {
             case .signedOut:
                 // Covers server-driven sign-outs (revoked/rejected refresh)
                 // as well as explicit ones — always drop per-user API caches.
-                state = .unauthenticated
+                closeSession()
                 Task { await APICache.shared.clear() }
             default:
                 break
@@ -254,9 +272,23 @@ public final class AuthManager {
             }
             return response.session == nil ? .needsVerification : .session
         } catch {
+            // Signing up an email that was signed up moments ago (a retry, a
+            // double tap, coming back to it) asks for another code inside the
+            // one-a-minute window, and Supabase turns it down: "you can only
+            // request this after N seconds". Nothing's wrong — the account
+            // exists and its code is already in the inbox — so go to the code.
+            if Self.isRecentCodeCooldown(error) { return .needsVerification }
             errorMessage = friendly(error)
             return nil
         }
+    }
+
+    /// The per-address cooldown on code emails (a code went out under a
+    /// minute ago) — as opposed to the project-wide email limit, where no
+    /// email went out at all.
+    private static func isRecentCodeCooldown(_ error: Error) -> Bool {
+        guard let authError = error as? AuthError, authError.errorCode == .overEmailSendRateLimit else { return false }
+        return authError.localizedDescription.lowercased().contains("only request this after")
     }
 
     /// Verifies the 6-digit signup code. The session stays held for the
@@ -472,9 +504,18 @@ public final class AuthManager {
         // Also end the Google SDK's own session so the next Google sign-in
         // shows the account picker instead of silently reusing the last one.
         GIDSignIn.sharedInstance.signOut()
-        state = .unauthenticated
+        closeSession()
         pendingSocialIdentity = nil
         await APICache.shared.clear()
+    }
+
+    /// The local half of every sign-out, whoever started it.
+    private func closeSession() {
+        // A status check still running belongs to the session that just ended;
+        // signing back in must start its own.
+        resolving = nil
+        state = .unauthenticated
+        PushNotificationManager.shared.sessionEnded()
     }
 
     // MARK: - Account deletion

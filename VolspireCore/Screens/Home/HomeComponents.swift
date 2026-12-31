@@ -22,13 +22,22 @@ struct HomeSectionHeader: View {
     /// another tab / page rather than expanding in place.
     var trailingIcon: LucideIcon.Name? = nil
     var trailing: (() -> Void)? = nil
+    /// A one-line description under the title (Explore's sections).
+    var subtitle: String? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text(title.titleCased)
-                .font(.appFont.sectionTitle)
-                .foregroundStyle(Color.vText)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title.titleCased)
+                    .font(.appFont.sectionTitle)
+                    .foregroundStyle(Color.vText)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.appFootnote)
+                        .foregroundStyle(Color.vText3)
+                }
+            }
             Spacer(minLength: 0)
             if let trailingTitle, let trailing {
                 PillLinkButton(title: trailingTitle, trailingIcon: trailingIcon, action: trailing)

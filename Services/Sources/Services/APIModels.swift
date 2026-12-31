@@ -41,6 +41,9 @@ public struct ApiHomeTrack: Codable, Sendable, Identifiable {
     public let audioUrl: String?
     public let streams: Int?
     public let durationMs: Int?
+    public let artistId: String?
+    public let artistProfileImageUrl: String?
+    public let hasVisual: Bool?
 }
 
 /// An artist row from `get_explore_artists` (Explore "Artists" tab).
@@ -211,7 +214,6 @@ public struct ApiCreditedTrack: Codable, Sendable, Identifiable {
     public let hasVisual: Bool?
     public let streams: Int?
     public let durationMs: Int?
-    public let genre: String?
     /// The role this user was credited as (e.g. "Producer", "Mixing").
     public let role: String?
     /// True when the owning artist privatized/delisted the track. Only ever true
@@ -526,6 +528,9 @@ public struct ApiNotificationPreferences: Codable, Sendable {
     public let collaborations: Bool
     public let folders: Bool
     public let messages: Bool
+    /// Meetups (RSVPs, changes, reminders, feedback). Optional so an older
+    /// server's answer still decodes; absent = on.
+    public let meetups: Bool?
 
     /// Flag lookup by the RPC column name (e.g. "likes", "new_followers").
     public func value(for key: String) -> Bool? {
@@ -540,6 +545,7 @@ public struct ApiNotificationPreferences: Codable, Sendable {
         case "collaborations": return collaborations
         case "folders": return folders
         case "messages": return messages
+        case "meetups": return meetups ?? true
         default: return nil
         }
     }
@@ -560,7 +566,6 @@ public struct ApiTrackAnalytics: Codable, Sendable, Identifiable {
     public let avgSeekCount: Double
     public let sources: [String: Int]
     public let dailyPlays: [DailyPlay]
-    public let genre: String?
     public let createdAt: String?
 
     public struct DailyPlay: Codable, Sendable {
@@ -674,7 +679,6 @@ public struct ApiSearchTrack: Codable, Sendable, Identifiable {
     public let audioUrl: String?
     public let streams: Int?
     public let durationMs: Int?
-    public let genre: String?
     public let hasVisual: Bool?
 }
 
@@ -722,6 +726,9 @@ public struct ApiListing: Codable, Sendable, Identifiable, Hashable {
     public let viewerHasSaved: Bool?
     public let viewerHasResponded: Bool?
     public let viewerConvoId: String?
+    /// The poster kept it out of the Board / Explore feeds and search
+    /// (author-only: nil for everyone else).
+    public var hiddenFromDiscovery: Bool?
 
     /// The attachment clips (empty if none).
     public var attachments: [ApiListingAttachment] { attachmentsValue?.items ?? [] }
@@ -734,7 +741,7 @@ public struct ApiListing: Codable, Sendable, Identifiable, Hashable {
         case listingId, category, title, description, tags, status, author
         case attachmentsValue = "attachments"
         case createdAt, responseCount, saveCount, commentCount, viewCount, cursor, updatedAt
-        case isAuthor, viewerHasSaved, viewerHasResponded, viewerConvoId
+        case isAuthor, viewerHasSaved, viewerHasResponded, viewerConvoId, hiddenFromDiscovery
     }
 }
 
@@ -1044,7 +1051,6 @@ public struct ApiPlaylistTrack: Codable, Sendable, Identifiable {
     public let coverUrl: String?
     public let audioUrl: String?
     public let durationMs: Int?
-    public let genre: String?
     public let createdBy: String?
     public let artistUsername: String?
     public let artistAvatarUrl: String?
@@ -1102,7 +1108,6 @@ public struct ApiReleaseTrack: Codable, Sendable, Identifiable {
     public let audioUrl: String?
     public let hasVisual: Bool?
     public let durationMs: Int?
-    public let genre: String?
     public let visibility: String?
     public let createdBy: String?
     public let artistUsername: String?
@@ -1152,7 +1157,6 @@ public struct ApiUserLike: Codable, Sendable, Identifiable {
     public let streams: Int?
     public let createdAt: String?
     public let savedAt: String?
-    public let genre: String?
     public let durationMs: Int?
     public let artist: ApiUserSummary?
 }
@@ -1171,7 +1175,6 @@ public struct ApiTrackDetail: Codable, Sendable, Identifiable {
     public let trackId: String
     public let title: String
     public let description: String?
-    public let genre: String?
     public let visibility: String?
     public let location: String?
     public let occupation: String?

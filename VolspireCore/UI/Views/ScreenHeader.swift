@@ -14,14 +14,54 @@ import SwiftUI
 
 struct ScreenHeader<Trailing: View>: View {
     let title: String
+    /// With a subtitle it's the Explore / Collab Board header instead: the
+    /// title bold at the leading edge over a small caption line (optionally
+    /// with an icon), actions at the trailing edge.
+    var subtitle: String?
+    var subtitleIcon: LucideIcon.Name?
     @ViewBuilder let trailing: () -> Trailing
 
-    init(_ title: String, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+    init(_ title: String, subtitle: String? = nil, subtitleIcon: LucideIcon.Name? = nil,
+         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
         self.title = title
+        self.subtitle = subtitle
+        self.subtitleIcon = subtitleIcon
         self.trailing = trailing
     }
 
     var body: some View {
+        if let subtitle {
+            // ExploreHeaderBand's brand row, the same type and spacing.
+            HStack(spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.appTitle3Bold)
+                        .foregroundStyle(Color.vText)
+                    HStack(spacing: 4) {
+                        if let subtitleIcon { LucideIcon(subtitleIcon, .xs) }
+                        Text(subtitle)
+                    }
+                    .font(.appCaptionMedium)
+                    .foregroundStyle(Color.vText3)
+                }
+                .padding(.vertical, 4)
+                .padding(.leading, 9)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) { trailing() }
+                        .environment(\.inGlassBar, true)
+                }
+                .padding(.vertical, 2)
+            }
+            .padding(.horizontal, ViewConst.screenPaddings - 9)
+        } else {
+            centredHeader
+        }
+    }
+
+    private var centredHeader: some View {
         ZStack {
             Text(title.titleCased)
                 .font(.appHeadline)
@@ -49,11 +89,13 @@ extension View {
     /// soft iOS 26 scroll-edge effect.
     func screenHeader<Trailing: View>(
         _ title: String,
+        subtitle: String? = nil,
+        subtitleIcon: LucideIcon.Name? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) -> some View {
         scrollEdgeEffectStyle(.soft, for: .top)
             .safeAreaBar(edge: .top, spacing: 0) {
-                ScreenHeader(title, trailing: trailing)
+                ScreenHeader(title, subtitle: subtitle, subtitleIcon: subtitleIcon, trailing: trailing)
             }
     }
 }

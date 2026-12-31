@@ -167,6 +167,7 @@ final class InboxStore {
         unreadNotifications = 0
         stopLiveUpdates()
         draftsByConvo = [:]
+        threadsByConvo = [:]
         liveMessageCounts = [:]
     }
 
@@ -447,6 +448,33 @@ final class InboxStore {
     func requestStatusChanged(convoId: String, status: String) {
         guard let i = conversations.firstIndex(where: { $0.id == convoId }) else { return }
         conversations[i].requestStatus = status
+    }
+
+    // MARK: - Thread cache
+
+    /// Each opened conversation's latest messages (session-scoped; cleared
+    /// at sign-out). A reopened thread shows them at once — no wait, no
+    /// entrance — and refreshes behind them. Not observed: written whenever
+    /// a thread's messages change, read only when one opens.
+    @ObservationIgnored private var threadsByConvo: [String: CachedThread] = [:]
+
+    struct CachedThread {
+        let messages: [ChatMessage]
+        let hasOlder: Bool
+    }
+
+    func cachedThread(_ convoId: String) -> CachedThread? {
+        threadsByConvo[key(convoId)]
+    }
+
+    /// Keeps the newest 100 sent messages (optimistic `local-` ones are left
+    /// out — the refresh brings their real copies).
+    func cacheThread(_ convoId: String, messages: [ChatMessage], hasOlder: Bool) {
+        let sent = messages.filter { !$0.id.hasPrefix("local-") }
+        guard !sent.isEmpty else { return }
+        let kept = Array(sent.suffix(100))
+        threadsByConvo[key(convoId)] = CachedThread(messages: kept,
+                                                     hasOlder: hasOlder || kept.count < sent.count)
     }
 
     // MARK: - Drafts

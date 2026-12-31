@@ -28,45 +28,66 @@ struct PlayerButtons: View {
     var body: some View {
         let switchDisabled = !model.commandProfile.isSwitchTrackEnabled
 
-        // shuffle · skip-back · white play circle · skip-forward · repeat —
-        // spread evenly across the width.
-        HStack(spacing: 0) {
-            Button { Haptics.impact(); model.toggleShuffle() } label: {
-                toggleGlyph(.shuffle, on: model.isShuffleOn)
+        // The swipe-only player (FeatureFlags.swipeOnlyPlayer): the
+        // workspace file player's order — play in the middle, the seeks
+        // beside it, the skips outermost.
+        if FeatureFlags.swipeOnlyPlayer {
+            HStack(spacing: 0) {
+                skipButton(back: true, disabled: switchDisabled)
+                Spacer(minLength: 0)
+                jumpButton(-10)
+                Spacer(minLength: 0)
+                PlayPauseCircleButton(diameter: playCircle, glyphSize: playGlyphSize,
+                                      fill: .white, glyph: .black)
+                Spacer(minLength: 0)
+                jumpButton(10)
+                Spacer(minLength: 0)
+                skipButton(back: false, disabled: switchDisabled)
             }
+            .buttonStyle(.plain)
+        } else {
+            // shuffle · skip-back · white play circle · skip-forward · repeat —
+            // spread evenly across the width.
+            HStack(spacing: 0) {
+                Button { Haptics.impact(); model.toggleShuffle() } label: {
+                    toggleGlyph(.shuffle, on: model.isShuffleOn)
+                }
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
 
-            Button { model.onBackward() } label: {
-                skipGlyph(.skipBack, disabled: switchDisabled)
+                skipButton(back: true, disabled: switchDisabled)
+
+                Spacer(minLength: 0)
+
+                // Play/Pause — white circle with the outline glyph in black (the
+                // web's centre button). While the track is loading, the button is
+                // disabled + dimmed.
+                PlayPauseCircleButton(diameter: playCircle, glyphSize: playGlyphSize,
+                                      fill: .white, glyph: .black)
+
+                Spacer(minLength: 0)
+
+                skipButton(back: false, disabled: switchDisabled)
+
+                Spacer(minLength: 0)
+
+                // Off → repeat all → repeat one (the ¹ glyph), like Spotify /
+                // Apple Music.
+                Button { Haptics.impact(); model.cycleRepeat() } label: {
+                    toggleGlyph(model.repeatMode == .one ? .repeat1 : .`repeat`, on: model.repeatMode != .off)
+                }
+                .accessibilityLabel(repeatLabel)
             }
-            .disabled(switchDisabled)
-
-            Spacer(minLength: 0)
-
-            // Play/Pause — white circle with the outline glyph in black (the
-            // web's centre button). While the track is loading, the button is
-            // disabled + dimmed.
-            PlayPauseCircleButton(diameter: playCircle, glyphSize: playGlyphSize,
-                                  fill: .white, glyph: .black)
-
-            Spacer(minLength: 0)
-
-            Button { model.onForward() } label: {
-                skipGlyph(.skipForward, disabled: switchDisabled)
-            }
-            .disabled(switchDisabled)
-
-            Spacer(minLength: 0)
-
-            // Off → repeat all → repeat one (the ¹ glyph), like Spotify /
-            // Apple Music.
-            Button { Haptics.impact(); model.cycleRepeat() } label: {
-                toggleGlyph(model.repeatMode == .one ? .repeat1 : .`repeat`, on: model.repeatMode != .off)
-            }
-            .accessibilityLabel(repeatLabel)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+    }
+
+    private func skipButton(back: Bool, disabled: Bool) -> some View {
+        Button { back ? model.onBackward() : model.onForward() } label: {
+            skipGlyph(back ? .skipBack : .skipForward, disabled: disabled)
+        }
+        .disabled(disabled)
+        .accessibilityLabel(back ? "Previous" : "Next")
     }
 
     private var repeatLabel: String {
@@ -75,6 +96,25 @@ struct PlayerButtons: View {
         case .all: "Repeat all"
         case .one: "Repeat one"
         }
+    }
+
+    /// Back / forward `seconds` (±10) in the track, kept inside it. Same
+    /// resting white as the other side controls.
+    private func jumpButton(_ seconds: TimeInterval) -> some View {
+        Button {
+            Haptics.impact()
+            let end = model.progress?.duration ?? .infinity
+            model.seek(to: min(max(model.currentTime + seconds, 0), max(end - 0.5, 0)))
+        } label: {
+            Image(systemName: seconds < 0 ? "gobackward.10" : "goforward.10")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white)
+                .opacity(restingOpacity)
+                .frame(width: 48, height: 48)
+                .contentShape(.rect)
+        }
+        .disabled(model.progress == nil)
+        .accessibilityLabel(seconds < 0 ? "Back 10 seconds" : "Forward 10 seconds")
     }
 
     /// Shuffle / repeat: resting white at 64%, the light accent at full when on.
@@ -170,3 +210,4 @@ private struct NoHighlightButtonStyle: ButtonStyle {
     }
     .environment(playerController)
 }
+

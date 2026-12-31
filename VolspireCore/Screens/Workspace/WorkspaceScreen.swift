@@ -48,8 +48,6 @@ struct WorkspaceScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // First-visit explainer (IntroModal.swift) — a zero-height anchor.
-            Color.clear.frame(height: 0).introModal(.workspace, ready: workspaceStore.foldersLoaded)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {

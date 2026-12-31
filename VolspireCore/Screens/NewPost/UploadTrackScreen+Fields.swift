@@ -3,7 +3,7 @@
 //  Volspire
 //
 //  Step 1 (media: Video / Audio, the camera-roll grid, the preview) and
-//  step 2 (the composer: big cover, borderless title + story, genre row),
+//  step 2 (the composer: big cover, borderless title + story),
 //  plus the Add to Release picks.
 //
 
@@ -17,7 +17,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UploadTrackScreen {
-    // MARK: - Step 2 · the composer (cover, title, story, genre, tags)
+    // MARK: - Step 2 · the composer (cover, title, story, tags)
 
     /// Built like a phone composer rather than a web form: a big tappable
     /// cover, then a borderless title and description written straight onto
@@ -26,7 +26,6 @@ extension UploadTrackScreen {
         stepScroll {
             coverHero
             titleAndStory
-            detailRows
             tagsSection
         }
     }
@@ -70,16 +69,6 @@ extension UploadTrackScreen {
             ComposerTitleField(text: $viewModel.title, prompt: "Track title", limit: InputLimits.trackTitle)
             ComposerStoryField(text: $viewModel.description,
                                prompt: "Tell listeners the story behind it…", limit: InputLimits.trackDescription)
-        }
-    }
-
-    var detailRows: some View {
-        ComposerRowGroup {
-            ComposerRow(icon: .music2, title: "Genre",
-                        value: viewModel.genre.isEmpty ? "Required" : viewModel.genre,
-                        placeholder: viewModel.genre.isEmpty) {
-                showGenrePicker = true
-            }
         }
     }
 

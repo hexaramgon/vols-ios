@@ -33,6 +33,9 @@ struct NetworkScreen: View {
 
     var body: some View {
         SettingsSectionPage(title: "Followers & collaborators") {
+            // At the top: the Artist Dashboard card, the way into your numbers
+            // (it loads on its own, so it's up while the lists load).
+            ProfileDashboardCard()
             if failed && collaborators.isEmpty && followers.isEmpty {
                 LoadErrorView { Task { await load() } }
                     .frame(maxWidth: .infinity)

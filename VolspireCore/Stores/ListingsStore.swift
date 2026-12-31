@@ -101,6 +101,7 @@ final class ListingsStore {
         savedListingsFailed = false
         savedListingIds = []
         toggledIds = []
+        respondedConvoIds = [:]
     }
 
     // MARK: - Loads (both RPCs are uncached — always fresh)

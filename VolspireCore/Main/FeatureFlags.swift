@@ -36,14 +36,87 @@ enum FeatureFlags {
     /// page with a free download, "Pack" in New post (no price field), and
     /// free packs in search. Beats, services, prices and paid packs stay
     /// behind `marketplace`.
-    static let freePacks = true
+    ///
+    /// Hidden 2026-12-29 on all three apps (collab first), not removed: no
+    /// packs on profiles, in search, in folders, or in the help answers.
+    /// true = back.
+    static let freePacks = false
 
     /// The Marketplace tab shows (full marketplace, or free packs only).
     static var marketplaceTab: Bool { marketplaceSurfaces || freePacks }
 
-    /// Only the free-packs slice is live: every marketplace surface shows
-    /// free packs and nothing paid.
-    static var freePacksOnly: Bool { freePacks && !marketplaceSurfaces }
+    /// Paid packs stay hidden: only free ones may show, if packs show at all
+    /// (`marketplaceTab`).
+    static var freePacksOnly: Bool { !marketplaceSurfaces }
+
+    /// The NYC, in-person collab-first layout (2026-12-15). The tab bar is
+    /// Board · Meetups · + · Messages · Profile:
+    ///   • Board: the collab board (Explore's Listings) is the whole home.
+    ///   • Meetups: curated NYC meetups (Supabase `get_meetups` & co.).
+    ///   • Messages: a tab of its own; each chat opens the Workspace
+    ///     folder(s) you share with that person from its header.
+    ///   • +: Collab post or Meetup (apply to host).
+    /// Explore's Collab / My Network / Marketplace tabs, Library and the
+    /// Workspace tab are hidden, not deleted: false = the old layout.
+    static let collabFirst = true
+
+    /// The full player's Add to playlist + Save (bookmark) column and its
+    /// Queue button (2026-12-16: hidden, not removed). Hidden, they keep their
+    /// slots — invisible and untappable — so nothing else in the player moves.
+    static let playerLibraryActions = false
+
+    /// The expanded player is swipe-only (2026-12-17): it always opens in
+    /// full-screen mode (controls tucked away, swipe up / down for the next /
+    /// previous track, swipe left for comments, pull down from the top to
+    /// close), the control panel can't be brought back, and a tap on the
+    /// stage plays / pauses. Shuffle and repeat are hidden (their slots kept);
+    /// the artist line opens the credits sheet (the facepile became Comments).
+    /// Workspace files keep their own player.
+    /// false = the old behaviour (opens on the controls; a tap toggles
+    /// full-screen mode).
+    static let swipeOnlyPlayer = true
+
+    /// Debug builds only: the Explore walkthrough (TourCenter) runs on every
+    /// launch instead of once — for working on it. Never affects release.
+    static let tourEveryLaunch = false
+
+    /// "Add to playlist" in the track "…" menus (feed rows, track lists,
+    /// the full player) — 2026-12-16: hidden, not removed (Library, where
+    /// playlists live, is hidden under collabFirst too). true = back.
+    static let playlists = false
+
+    /// "Save" (bookmark) on tracks and packs: the player's and feed's "…"
+    /// menus, track-list rows, the pack page — 2026-12-28: hidden, not removed
+    /// (what you save lives in Library / Marketplace, hidden under
+    /// collabFirst). Collab posts keep their own Save: the Board has a Saved
+    /// filter. true = back.
+    static let saving = false
+
+    /// "Add to Workspace" / "Add to folder": the player's "…" menu, a chat's
+    /// audio attachments, the pack page — 2026-12-28: hidden, not removed.
+    /// Folders themselves (a chat's shared folders) are unaffected.
+    /// true = back.
+    static let addToWorkspace = false
+
+    /// Saving tracks for offline: "Make Available Offline" in track "…" menus,
+    /// the download button on Saved tracks / playlists, Settings → Offline
+    /// Play — 2026-12-28: hidden, not removed. Off, nothing new can be saved;
+    /// tracks already on the device still play offline and keep their Remove
+    /// row, and the Settings page stays while there are any. true = back.
+    static let offlineSaving = false
+
+    /// Releases (EP / album-style groups of tracks) — 2026-12-27: hidden, not
+    /// removed. Off: no Release in New post, no "Add to Release" (track "…"
+    /// menus, the upload form), no releases on any profile, no FAQ entry, and
+    /// they're never fetched. Tracks in a release still show as normal tracks.
+    /// true = back.
+    static let releases = false
+
+    /// "Play next" / "Add to queue" in every track "…" menu (they all come
+    /// from TrackOptionsSheet) — 2026-12-16: hidden, not removed; the full
+    /// player's Queue button has its own flag (playerQueueButton).
+    static let queue = false
+    static let playerQueueButton = false
 
     /// Experiment (2026-10-31): the Workspace tab shows folders as a 2-column
     /// grid of cover cards (the Marketplace pack card's anatomy) instead of
@@ -84,9 +157,16 @@ enum SettingsKeys {
     /// Bool — Settings → "Covers only": video tracks play like audio ones,
     /// showing their cover; no video is ever drawn.
     static let coversOnly = "coversOnly"
+    /// Bool, on by default — Settings → Playback: a track ending moves on to
+    /// the next one in the queue.
+    static let autoplayNext = "autoplayNext"
+    /// Bool, on by default — video previews play by themselves (`PreviewAutoplay`).
+    static let autoplayPreviews = "autoplayPreviews"
+    /// Bool, on by default — …on cellular too, not only on Wi-Fi.
+    static let previewsOnCellular = "previewsOnCellular"
 }
 
-/// Settings → About → Distance. Defaults to the device's measurement system.
+/// Settings → App Preferences → Distance. Defaults to the device's measurement system.
 enum DistanceUnit: String, Hashable {
     case metric, imperial
 

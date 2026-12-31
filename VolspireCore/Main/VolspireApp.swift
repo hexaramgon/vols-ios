@@ -17,6 +17,7 @@ struct VolspireApp: App {
         PerfProbe.shared.start() // PERF-PROBE (temporary)
         GeistFont.register()
         Self.configureImageCache()
+        ImageHosts.enforce()
     }
 
     /// Bounds Kingfisher's in-memory image cache. Its default cost limit is a

@@ -153,9 +153,10 @@ struct RootTabView: View {
     @State private var trackPrefill: TrackFilePrefill?
     /// A Workspace folder's files for New Pack ("Publish as pack").
     @State private var packPrefill: PackPrefill?
-    @State private var selectedTab: TabBarItem = .home
+    @State private var selectedTab: TabBarItem = .launch
+    @State private var tour = TourCenter.shared
     @State private var profileAvatarImage: Image?
-    @State private var visitedTabs: Set<TabBarItem> = [.home]
+    @State private var visitedTabs: Set<TabBarItem> = [.launch]
     /// Measured height of the custom tab bar (varies with Dynamic Type).
     @State private var tabBarHeight: CGFloat = 52
     /// The finger's position in the tab row while dragging (nil = not).
@@ -171,14 +172,25 @@ struct RootTabView: View {
     // One router (nav stack) per content tab, owned here so navigation can be
     // driven into whichever tab is currently active.
     @State private var homeRouter = Router()
+    @State private var meetupsRouter = Router()
     @State private var libraryRouter = Router()
+    @State private var messagesRouter = Router()
+    @State private var exploreRouter = Router()
     @State private var workspaceRouter = Router()
     @State private var profileRouter = Router()
+    /// Curated meetups (Supabase), shared by the list and detail pages.
+    @State private var meetupsModel = MeetupsModel()
+    /// The "+" sheet's Meetup option: apply to host one (presented once the
+    /// New post sheet has dismissed).
+    @State private var showMeetupApply = false
 
     private func router(for tab: TabBarItem) -> Router {
         switch tab {
         case .home, .newPost: homeRouter
+        case .meetups: meetupsRouter
         case .library: libraryRouter
+        case .messages: messagesRouter
+        case .explore: exploreRouter
         case .workspace: workspaceRouter
         case .profile: profileRouter
         }
@@ -188,7 +200,10 @@ struct RootTabView: View {
     private func analyticsName(_ tab: TabBarItem) -> String {
         switch tab {
         case .home: "home"
+        case .meetups: "meetups"
         case .library: "library"
+        case .messages: "messages"
+        case .explore: "explore"
         case .workspace: "workspace"
         case .profile: "profile"
         case .newPost: "new_post"
@@ -196,7 +211,7 @@ struct RootTabView: View {
     }
 
     /// Tabs that show a screen (everything except the New Post "+" which opens a sheet).
-    private let contentTabs: [TabBarItem] = [.home, .library, .workspace, .profile]
+    private var contentTabs: [TabBarItem] { TabBarItem.content }
     @Environment(ConversationState.self) var conversationState
     @Environment(Dependencies.self) var dependencies
     @Environment(PlayerController.self) private var playerController
@@ -244,6 +259,18 @@ struct RootTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(meetupsModel)
+            .task { meetupsModel.attach(dependencies.supabaseService) }
+        // A new account (or the debug flag): the walkthrough's greeting, on
+        // Explore. Up at once (under the splash, so Explore never flashes
+        // first); its animation waits for the splash to go (TourGreeting).
+        .task {
+            TourCenter.shared.beginGreetingIfNeeded(fallbackName: dependencies.socialStore.myProfile?.username)
+            if TourCenter.shared.step == .greeting {
+                selectedTab = .explore
+                visitedTabs.insert(.explore)
+            }
+        }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Invisible reservation that keeps tab content above the bar (and
                 // the floating mini-player). Inside a conversation it collapses so
@@ -284,13 +311,21 @@ struct RootTabView: View {
             .sheet(isPresented: $showNewPost, onDismiss: {
                 if let type = pendingPostType {
                     pendingPostType = nil
-                    selectedPostType = type
+                    if type == "meetup" {
+                        showMeetupApply = true
+                    } else {
+                        selectedPostType = type
+                    }
                 }
             }) {
                 NewPostSheet { type in
                     pendingPostType = type
                     showNewPost = false
                 }
+            }
+            .fullScreenCover(isPresented: $showMeetupApply) {
+                MeetupApplySheet(intent: .host, meetup: nil)
+                    .environment(meetupsModel)
             }
             .fullScreenCover(item: Binding(
                 get: { selectedPostType.map { PostTypeID(id: $0) } },
@@ -347,6 +382,21 @@ struct RootTabView: View {
                 packPrefill = notification.userInfo?["packPrefill"] as? PackPrefill
                 if let type = notification.object as? String { selectedPostType = type }
             }
+            // Explore's "Go to Board".
+            .onReceive(NotificationCenter.default.publisher(for: .selectBoardTab)) { _ in
+                tapTab(.home)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .selectMeetupsTab)) { _ in
+                if FeatureFlags.collabFirst { tapTab(.meetups) }
+            }
+            // A meetup notification's "How was it?" (from a row or a push).
+            .fullScreenCover(item: Binding(
+                get: { meetupsModel.feedbackRequest },
+                set: { meetupsModel.feedbackRequest = $0 }
+            )) { meetup in
+                MeetupFeedbackSheet(meetup: meetup)
+                    .environment(meetupsModel)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .navigateToProfile)) { notification in
                 if let userId = notification.userInfo?["userId"] as? String {
                     // Push onto whichever tab is currently active — no detour through Home.
@@ -389,10 +439,37 @@ struct RootTabView: View {
             await push.refreshStatus()
             guard push.authorizationStatus == .notDetermined else { return }
             try? await Task.sleep(for: .seconds(2))
+            // The Explore walkthrough first; the ask follows it.
+            while TourCenter.shared.step != nil, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
             guard !Task.isCancelled else { return }
             IntroModalCenter.shared.present(.pushPrimer) {
                 Task { await push.requestPermission() }
             }
+        }
+        // Queued after the app was already up (an Apple / Google sign-up can
+        // reach the main UI a beat before sign-up finishes): start it then.
+        .onChange(of: tour.pendingGreeting) { _, name in
+            guard name != nil else { return }
+            tour.beginGreetingIfNeeded(fallbackName: nil)
+            if tour.step == .greeting {
+                selectedTab = .explore
+                visitedTabs.insert(.explore)
+            }
+        }
+        // The walkthrough visits Meetups, then the Board; "Let's go" opens Profile.
+        .onChange(of: tour.step) { _, step in
+            let tab: TabBarItem? = switch step {
+            case .meetups: .meetups
+            case .board: .home
+            case nil where tour.opensProfile: .profile
+            default: nil
+            }
+            if step == nil { tour.profileOpened() }
+            guard let tab, tab != selectedTab else { return }
+            selectedTab = tab
+            visitedTabs.insert(tab)
         }
         .onChange(of: selectedTab) { _, _ in
             conversationState.expandTabBar()
@@ -419,6 +496,12 @@ struct RootTabView: View {
     private func routePendingPush() {
         guard let info = PushInbox.pending else { return }
         PushInbox.pending = nil
+        // Out of the full-screen player, or the page would open behind it.
+        playerController.pendingCollapse = true
+        // Collab-first: a message opens in the Messages tab.
+        if FeatureFlags.collabFirst, info["type"] == "message" {
+            selectedTab = .messages
+        }
         let r = router(for: selectedTab)
         visitedTabs.insert(selectedTab)
         switch info["type"] {
@@ -431,7 +514,16 @@ struct RootTabView: View {
                 avatarURL: nil
             ))
         case "activity":
-            if let type = info["object_type"], type.contains("folder"), let id = info["object_id"] {
+            if MeetupNotificationRoute.handles(objectType: info["object_type"]) {
+                // Meetups: by action (rate → form, host notices → guest
+                // list, the rest → the meetup's page). Attached here too: a
+                // cold-start tap can land before the tab content's .task.
+                meetupsModel.attach(dependencies.supabaseService)
+                MeetupNotificationRoute.open(
+                    action: info["action"], objectType: info["object_type"], objectId: info["object_id"],
+                    title: nil, router: r, model: meetupsModel,
+                    selectMeetupsTab: { if FeatureFlags.collabFirst { tapTab(.meetups) } })
+            } else if let type = info["object_type"], type.contains("folder"), let id = info["object_id"] {
                 // Share / upload / add in a folder → open the folder itself.
                 openFolderFromPush(id)
             } else if info["object_type"] == "track", let id = info["object_id"] {
@@ -602,7 +694,7 @@ struct RootTabView: View {
     /// The full row of tabs on the selection pill.
     private var tabRow: some View {
         HStack(spacing: 0) {
-            ForEach(TabBarItem.allCases, id: \.self) { item in
+            ForEach(TabBarItem.bar, id: \.self) { item in
                 Button { tapTab(item) } label: {
                     if item == .newPost {
                         newPostTabButton
@@ -666,7 +758,7 @@ struct RootTabView: View {
 
     /// The tab under `x` in the bar's row (all slots are equal width).
     private func tabItem(at x: CGFloat) -> TabBarItem {
-        let all = TabBarItem.allCases
+        let all = TabBarItem.bar
         guard tabRowWidth > 0 else { return selectedTab }
         let slot = tabRowWidth / CGFloat(all.count)
         let i = min(max(Int(x / slot), 0), all.count - 1)
@@ -678,7 +770,7 @@ struct RootTabView: View {
     /// like it's been picked up.
     private var selectionPill: some View {
         GeometryReader { geo in
-            let all = TabBarItem.allCases
+            let all = TabBarItem.bar
             let slot = geo.size.width / CGFloat(all.count)
             let index = all.firstIndex(of: selectedTab) ?? 0
             let restX = slot * (CGFloat(index) + 0.5)
@@ -719,6 +811,22 @@ struct RootTabView: View {
         .contentShape(Capsule())
     }
 
+    /// Collab-first: Messages carries the DM dot and Explore the
+    /// notifications dot (its header has the bell). Legacy: Explore carries
+    /// both — its header hosts the Messages and bell buttons.
+    private func showsUnreadDot(_ item: TabBarItem) -> Bool {
+        let inbox = dependencies.inboxStore
+        if FeatureFlags.collabFirst {
+            switch item {
+            case .messages: return inbox.unreadMessages > 0
+            // The bell lives on Explore only.
+            case .explore: return inbox.unreadNotifications > 0
+            default: return false
+            }
+        }
+        return item == .home && inbox.inboxHasUnread
+    }
+
     /// A tab's icon (no title — the label stays for VoiceOver).
     private func tabLabelContent(for item: TabBarItem, active: Bool) -> some View {
         tabIcon(for: item, active: active)
@@ -727,7 +835,7 @@ struct RootTabView: View {
             // Workspace after those buttons moved out of Workspace's
             // header, pointing at a tab with no way to the message.)
             .overlay(alignment: .topTrailing) {
-                if item == .home, dependencies.inboxStore.inboxHasUnread {
+                if showsUnreadDot(item) {
                     Circle()
                         .fill(Color.vUnread)
                         .frame(width: 8, height: 8)
@@ -754,11 +862,20 @@ private extension TabBarItem {
         case .home:
             HomeScreen()
                 .withRouter(router)
+        case .meetups:
+            MeetupsScreen()
+                .withRouter(router)
         case .library:
             LibraryScreen()
                 .withRouter(router)
         case .newPost:
             EmptyView()
+        case .messages:
+            MessagesScreen(isTabRoot: true)
+                .withRouter(router)
+        case .explore:
+            HomeScreen(mode: .explore)
+                .withRouter(router)
         case .workspace:
             WorkspaceScreen()
                 .withRouter(router)
@@ -802,11 +919,22 @@ private struct NewPostSheet: View {
     }
 
     private var options: [Option] {
+        if FeatureFlags.collabFirst {
+            return [
+                .init(id: "listing", icon: .megaphone, title: "Collab post",
+                      caption: "Find people to make something with in NYC"),
+                .init(id: "meetup", icon: .calendarDays, title: "Meetup",
+                      caption: "Apply to host a meetup"),
+            ]
+        }
         var list: [Option] = [
             .init(id: "track", icon: .music2, title: "Track", caption: "Upload audio or video"),
-            .init(id: "release", icon: .layers, title: "Release", caption: "Upload several tracks as one release"),
             .init(id: "listing", icon: .megaphone, title: "Listing", caption: "Post a collab call"),
         ]
+        if FeatureFlags.releases {
+            list.insert(.init(id: "release", icon: .layers, title: "Release",
+                              caption: "Upload several tracks as one release"), at: 1)
+        }
         if FeatureFlags.marketplaceSurfaces {
             list.append(.init(id: "service", icon: .briefcase, title: "Service", caption: "Offer mixing, features and more"))
             list.append(.init(id: "sample_pack", icon: .package, title: "Pack",

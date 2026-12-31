@@ -45,6 +45,10 @@ struct ConversationScreen: View {
     /// Report / Block the other participant (App Store 1.2 UGC safety).
     @State private var showReportUser = false
     @State private var showUserOptions = false
+    /// Collab-first: the folders shared with this person (header folder button),
+    /// and the one picked there — opened once the sheet has dismissed.
+    @State private var showSharedFolders = false
+    @State private var pendingFolder: (id: String, name: String)?
     @State private var pendingReport = false
     /// LIVE collaborator state — the thread's request card keeps its historical
     /// "accepted" after a removal, so the menu option can't be gated on it.
@@ -52,6 +56,10 @@ struct ConversationScreen: View {
     /// The other participant's profile (roles, location, collaborator status)
     /// for the header subtitle — `get_user_profile`, cached.
     @State private var otherProfile: ApiUserProfile?
+    /// First open this session (nothing cached): the thread waits for the
+    /// push to settle, then its messages settle in. A reopen shows the cached
+    /// thread at once, still.
+    @State private var threadAnimatesIn = true
 
     /// On screen AND its tab is the active one — the thread reads incoming
     /// messages, and pushes/banners for it are suppressed. Off either way
@@ -82,7 +90,8 @@ struct ConversationScreen: View {
                 if let request = pendingCollabRequest {
                     collabRequestBanner(request)
                 }
-                ChatThread(viewModel: viewModel, otherUsername: conversation.username)
+                ChatThread(viewModel: viewModel, otherUsername: conversation.username,
+                           animatesIn: threadAnimatesIn)
             } else {
                 Color.clear
             }
@@ -103,6 +112,13 @@ struct ConversationScreen: View {
             if vm.draft.isEmpty {
                 vm.draft = inboxStore.draft(for: conversation.convoId)
             }
+            // Reopened: the cached thread, at once.
+            var fromCache = false
+            if vm.messages.isEmpty, let cached = inboxStore.cachedThread(conversation.convoId) {
+                vm.seed(from: cached)
+                fromCache = true
+                threadAnimatesIn = false
+            }
             viewModel = vm
             syncVisibility()
             if otherProfile == nil, let otherId = conversation.otherUserId {
@@ -112,7 +128,9 @@ struct ConversationScreen: View {
             inboxStore.conversationOpened(conversation.convoId)
             // Fetch runs concurrently with the push; the thread renders only
             // once the transition has settled (see load(settleDelay:)).
-            await vm.load(settleDelay: .seconds(0.45))
+            // First open waits out the push before rendering; a cached
+            // thread is already up, so its refresh runs straight away.
+            await vm.load(settleDelay: fromCache ? .zero : .seconds(0.45))
             // Before polling (which never returns): resolve the LIVE collab
             // state for the Remove Collaborator option.
             if vm.hasAcceptedCollabRequest, let otherId = conversation.otherUserId {
@@ -199,7 +217,7 @@ struct ConversationScreen: View {
 
 
     /// The listing strip — which Collab Board listing this thread came from:
-    /// an accent tile with the category glyph, the title, "Category · N
+    /// an accent circle with the category glyph, the title, "Category · N
     /// responses" (or "· Closed"), and a chevron. The whole band opens it.
     private func listingBanner(_ listing: ApiListing) -> some View {
         Button { router.navigateToCollabListing(listing) } label: {
@@ -207,7 +225,7 @@ struct ConversationScreen: View {
                 LucideIcon(listing.categoryIcon, .lg)
                     .foregroundStyle(Color.vOnColor)
                     .frame(width: 40, height: 40)
-                    .background(Color.vAccent, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+                    .background(Color.vAccent, in: Circle())
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(listing.title)
@@ -273,8 +291,13 @@ struct ConversationScreen: View {
 
             Spacer(minLength: 0)
 
-            if conversation.otherUserId != nil {
-                conversationMenu
+            if let otherUserId = conversation.otherUserId {
+                HStack(spacing: 8) {
+                    if FeatureFlags.collabFirst {
+                        sharedFoldersButton(otherUserId)
+                    }
+                    conversationMenu
+                }
             }
         }
         .padding(.leading, 6)
@@ -336,6 +359,27 @@ struct ConversationScreen: View {
         HeaderIconButton(icon: .ellipsis) { showUserOptions = true }
             .environment(\.inGlassBar, true)
             .accessibilityLabel("Conversation options")
+    }
+
+    /// Collab-first: Workspace lives in the chat — the folders you share with
+    /// this person (ChatFoldersSheet).
+    private func sharedFoldersButton(_ otherUserId: String) -> some View {
+        HeaderIconButton(icon: .folder) {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            showSharedFolders = true
+        }
+        .environment(\.inGlassBar, true)
+        .accessibilityLabel("Shared folders")
+        .sheet(isPresented: $showSharedFolders, onDismiss: {
+            guard let folder = pendingFolder else { return }
+            pendingFolder = nil
+            router.navigateToFolder(folderId: folder.id, folderName: folder.name)
+        }) {
+            ChatFoldersSheet(otherUserId: otherUserId, otherUsername: conversation.username) { id, name in
+                pendingFolder = (id, name)
+                showSharedFolders = false
+            }
+        }
     }
 
     /// Leave the thread after a confirmed block / collaborator removal.

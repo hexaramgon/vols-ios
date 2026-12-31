@@ -19,6 +19,7 @@ struct NotificationsScreen: View {
     @Environment(PlayerController.self) private var playerController
     @Environment(InboxStore.self) private var inboxStore
     @Environment(SocialStore.self) private var socialStore
+    @Environment(MeetupsModel.self) private var meetupsModel
     @State private var viewModel = NotificationsScreenViewModel()
     @Environment(\.isActiveRootTab) private var isActiveRootTab
     /// Not covered by a pushed page (a row's destination) — reloading marks
@@ -258,7 +259,8 @@ struct NotificationsScreen: View {
     /// is the name of the thing acted on, as a small attachment line.
     @ViewBuilder
     private func previewLine(_ item: ApiNotification, text: String) -> some View {
-        let quoteActions: Set<String> = ["commented", "commented on file", "listing_response", "requested collaboration"]
+        let quoteActions: Set<String> = ["commented", "commented on file", "listing_response", "requested collaboration",
+                                         "meetup_feedback"]
         if quoteActions.contains(item.action ?? "") {
             Text(text)
                 .font(.appSubheadline)
@@ -345,6 +347,24 @@ struct NotificationsScreen: View {
         case "uploaded file":            return .init(label: "uploaded a file to", icon: .music, tint: .cyan)
         case "commented on file":        return .init(label: "commented on a file in", icon: .messageCircle, tint: .purple)
         case "listing_response":         return .init(label: "responded to your listing", icon: .megaphone, tint: .cyan)
+        // Meetups (MeetupNotificationRoute routes the taps). Rows with an
+        // actor read "@name <label> <meetup>"; actor-less ones are sentences.
+        case "meetup_rsvp":              return .init(label: "RSVP'd to", icon: .calendarDays, tint: .green)
+        case "meetup_rsvp_cancelled":    return .init(label: "cancelled their RSVP to", icon: .calendarDays, tint: Color.vText3)
+        case "meetup_feedback":          return .init(label: "rated", icon: .star, tint: .orange)
+        case "meetup_time_changed":      return .init(label: "changed the time of", icon: .clock, tint: .cyan)
+        case "meetup_place_changed":     return .init(label: "changed the place of", icon: .mapPin, tint: .cyan)
+        case "meetup_updated":           return .init(label: "changed the time and place of", icon: .calendarDays, tint: .cyan)
+        case "meetup_cancelled":         return .init(label: "This meetup was cancelled:", icon: .circleX, tint: .red)
+        case "meetup_removed":           return .init(label: "You were removed from", icon: .userX, tint: .orange)
+        case "meetup_restored":          return .init(label: "You can RSVP again to", icon: .userPlus, tint: .green)
+        case "meetup_no_show":           return .init(label: "You were marked as a no-show at", icon: .userX, tint: .orange)
+        case "meetup_rsvps_paused":      return .init(label: "New RSVPs are paused for 30 days after missing 3 meetups. Latest:", icon: .pause, tint: .orange)
+        case "meetup_reminder":          return .init(label: "Starting soon:", icon: .clock, tint: .cyan)
+        case "meetup_rate":              return .init(label: "How was it? Rate", icon: .star, tint: .orange)
+        case "meetup_mark_attendance":   return .init(label: "It's over. Mark who showed up at", icon: .userCheck, tint: .cyan)
+        case "meetup_application_approved": return .init(label: "Your application was approved:", icon: .circleCheck, tint: .green)
+        case "meetup_application_declined": return .init(label: "Your application wasn't approved this time:", icon: .handshake, tint: Color.vText3)
         // Moderation notices ("track under review" / "listing hidden" / …) —
         // actor-less system rows; the label reads as a full sentence since
         // there's no "@name" prefix, and the object title follows in white.
@@ -394,7 +414,12 @@ struct NotificationsScreen: View {
     /// via the avatar). Actor-profile is the fallback for object-less rows
     /// (e.g. "followed you").
     private func navigate(_ item: ApiNotification) {
-        if Self.collabActions.contains(item.action ?? ""), let actorId = item.actor?.userId {
+        if MeetupNotificationRoute.handles(objectType: item.objectType) {
+            MeetupNotificationRoute.open(
+                action: item.action, objectType: item.objectType, objectId: item.objectId,
+                title: item.objectTitle, router: router, model: meetupsModel,
+                selectMeetupsTab: { NotificationCenter.default.post(name: .selectMeetupsTab, object: nil) })
+        } else if Self.collabActions.contains(item.action ?? ""), let actorId = item.actor?.userId {
             openCollabThread(with: actorId)
         } else if item.objectType == "folder", let folderId = item.objectId {
             // Point at the item the activity is about, like a tapped comment.

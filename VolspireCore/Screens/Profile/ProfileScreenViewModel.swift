@@ -25,6 +25,32 @@ struct ProfileTrack: Identifiable {
     /// Own-profile rows mark a track that isn't public (private / unlisted).
     let visibility: TrackVisibility
     var isPrivate: Bool { visibility == .private }
+    /// A video track — `audioURL` is then the video file (the portfolio
+    /// grid autoplays it muted).
+    var hasVisual = false
+    /// Upload time (ISO), for the portfolio card's date.
+    var createdAt: String?
+}
+
+/// What each track hidden from this phone was before ("Hide" makes it private),
+/// so Unhide restores an unlisted track as unlisted. Kept across launches.
+enum HiddenTracks {
+    private static let key = "hiddenTrackVisibility"
+    private static var all: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    static func previous(trackId: String) -> TrackVisibility? {
+        all[trackId.lowercased()].flatMap { TrackVisibility(rawValue: $0) }
+    }
+
+    static func remember(_ visibility: TrackVisibility, trackId: String) {
+        all[trackId.lowercased()] = visibility.rawValue
+    }
+
+    static func forget(trackId: String) { all[trackId.lowercased()] = nil }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
 /// A track owned by another artist that credits this profile's user ("Featured On").
@@ -260,7 +286,9 @@ final class ProfileScreenViewModel {
             coverURL: storageService.resolveTrackUrl(track.coverUrl).flatMap { URL(string: $0) },
             audioURL: storageService.trackMediaURL(track.audioUrl),
             streams: track.streams ?? 0,
-            visibility: TrackVisibility(track.visibility)
+            visibility: TrackVisibility(track.visibility),
+            hasVisual: track.hasVisual ?? false,
+            createdAt: track.createdAt
         )
     }
 
@@ -342,6 +370,7 @@ final class ProfileScreenViewModel {
 
     /// Loads the user's sample/preset/plugin packs.
     func loadPacks(userId: String) async {
+        guard FeatureFlags.marketplaceTab else { return }
         do {
             let rows = try await supabaseService.getUserPacks(userId: userId)
             apiPacks = rows
@@ -389,9 +418,10 @@ final class ProfileScreenViewModel {
     /// single-row edit. `updateTrack` already invalidated the cache, so this is
     /// guaranteed fresh.
     func refreshTrack(trackId: String) async {
-        guard let idx = tracks.firstIndex(where: { $0.id == trackId }) else { return }
         do {
             let detail = try await supabaseService.getTrackMetadata(trackId: trackId)
+            // Looked up after the fetch: the list can change while it runs.
+            guard let idx = tracks.firstIndex(where: { $0.id == trackId }) else { return }
             let t = tracks[idx]
             tracks[idx] = ProfileTrack(
                 id: t.id,
@@ -399,7 +429,9 @@ final class ProfileScreenViewModel {
                 coverURL: storageService.resolveTrackUrl(detail.coverUrl).flatMap { URL(string: $0) },
                 audioURL: t.audioURL,
                 streams: t.streams,
-                visibility: TrackVisibility(detail.visibility)
+                visibility: TrackVisibility(detail.visibility),
+                hasVisual: t.hasVisual,
+                createdAt: t.createdAt
             )
         } catch {
             debugLog("[ProfileVM] Failed to refresh track: \(error)")
@@ -415,17 +447,30 @@ final class ProfileScreenViewModel {
         trackCount = max(0, trackCount - 1)
     }
 
-    /// Toggles a track's visibility (the "Hide"/"Unhide" quick action).
-    func hideTrack(trackId: String, hide: Bool) async -> Bool {
+    /// "Hide": private, remembering what it was so Unhide can put it back.
+    func hideTrack(_ track: ProfileTrack) async -> Bool {
+        guard await setVisibility(.private, trackId: track.id) else { return false }
+        HiddenTracks.remember(track.visibility, trackId: track.id)
+        return true
+    }
+
+    /// "Unhide": back to `visibility` (what it was before it was hidden).
+    func unhideTrack(_ track: ProfileTrack, to visibility: TrackVisibility) async -> Bool {
+        guard await setVisibility(visibility, trackId: track.id) else { return false }
+        HiddenTracks.forget(trackId: track.id)
+        return true
+    }
+
+    private func setVisibility(_ visibility: TrackVisibility, trackId: String) async -> Bool {
         guard let userId = profileUserId else { return false }
-        let visibility = hide ? "private" : "public"
         do {
-            try await supabaseService.updateTrackVisibility(trackId: trackId, visibility: visibility, userId: userId)
+            try await supabaseService.updateTrackVisibility(trackId: trackId, visibility: visibility.rawValue, userId: userId)
             if let idx = tracks.firstIndex(where: { $0.id == trackId }) {
                 let t = tracks[idx]
                 tracks[idx] = ProfileTrack(
                     id: t.id, title: t.title, coverURL: t.coverURL, audioURL: t.audioURL,
-                    streams: t.streams, visibility: hide ? .private : .public
+                    streams: t.streams, visibility: visibility,
+                    hasVisual: t.hasVisual, createdAt: t.createdAt
                 )
             }
             return true
@@ -608,9 +653,6 @@ final class ProfileScreenViewModel {
         }
     }
 
-    /// Saves the whole profile in one `update_user` call. Because the RPC writes
-    /// every field as-passed (no COALESCE except account_type), we send the
-    /// current image URLs + preserved account type so nothing gets wiped.
     /// Whether a handle is free, or nil when the check itself failed (offline) —
     /// callers treat nil as "don't know", never as "taken", so a flaky network
     /// can't block a legitimate rename. Keeps `supabaseService` private, matching
@@ -619,21 +661,25 @@ final class ProfileScreenViewModel {
         try? await supabaseService.checkUsernameAvailable(username)
     }
 
-    /// `avatarURL` / `bannerURL`: just-uploaded images; nil keeps the current one.
+    /// Saves the profile in one `update_user` call. nil = not edited here
+    /// (an empty string or list clears the field).
     func saveProfile(
-        userId: String, username: String, bio: String, location: String, tags: [String],
+        userId: String, username: String?, bio: String?, location: String?, tags: [String]?,
         avatarURL: URL? = nil, bannerURL: URL? = nil
     ) async -> Bool {
         do {
-            // The fields this form doesn't edit are written back as-is — take
-            // them from the server, not the page (which may be a stale cached
-            // copy, e.g. an avatar since changed on the web).
-            let fresh = try? await supabaseService.getUserProfile(userId: userId, force: true)
-            let keptAvatar = fresh.map { $0.profileImageUrl } ?? profileImageURL?.absoluteString
-            let keptBanner = fresh.map { $0.bannerImageUrl } ?? bannerImageURL?.absoluteString
-            let keptType = fresh?.accountType ?? accountType
-            let avatar = avatarURL?.absoluteString ?? keptAvatar
-            let banner = bannerURL?.absoluteString ?? keptBanner
+            // The RPC writes every column as passed, so whatever wasn't edited
+            // is written back from the server's current values — never the
+            // page's, which may be an older copy (e.g. a bio since changed on
+            // the web). No current values, no save: this throws instead.
+            let fresh = try await supabaseService.getUserProfile(userId: userId, force: true)
+            let keptType = fresh.accountType ?? accountType
+            let avatar = avatarURL?.absoluteString ?? fresh.profileImageUrl
+            let banner = bannerURL?.absoluteString ?? fresh.bannerImageUrl
+            let username = username ?? fresh.username ?? self.username
+            let bio = bio ?? fresh.bio ?? ""
+            let location = location ?? fresh.location ?? ""
+            let tags = tags ?? fresh.tags ?? []
             let result = try await supabaseService.updateUserProfile(
                 userId: userId,
                 username: username,

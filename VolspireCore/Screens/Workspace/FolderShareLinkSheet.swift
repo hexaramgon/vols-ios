@@ -39,6 +39,9 @@ struct FolderShareLinkSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var link: ApiFolderShareLink?
     @State private var loaded = false
+    /// Couldn't find out whether the folder has a link: nothing is offered
+    /// until that's known (Create would replace a link you can't see).
+    @State private var loadFailed = false
     @State private var busy = false
     @State private var allowDownloads = false
     @State private var expiry: Expiry? = .never
@@ -95,7 +98,10 @@ struct FolderShareLinkSheet: View {
                         subtitle: folderName) { dismiss() }
 
             Group {
-                if !loaded {
+                if loadFailed {
+                    LoadErrorView(title: "Couldn't load the link") { Task { await load() } }
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                } else if !loaded {
                     ProgressView().tint(Color.vText3)
                         .frame(maxWidth: .infinity, minHeight: 160)
                 } else {
@@ -479,7 +485,7 @@ struct FolderShareLinkSheet: View {
     // MARK: - Actions
 
     private func load() async {
-        defer { loaded = true }
+        loadFailed = false
         do {
             if let fresh = try await service.getFolderShareLink(folderId: folderId) {
                 apply(fresh)
@@ -487,21 +493,26 @@ struct FolderShareLinkSheet: View {
                 link = nil
                 onChange(nil)
             }
+            loaded = true
         } catch {
-            // Keep what the folder screen passed in; actions will retry.
             debugLog("[FolderShareLink] load failed: \(error)")
+            // The link the folder screen passed in stays usable.
+            loadFailed = !loaded
         }
     }
 
     private func create() async {
         busy = true
         defer { busy = false }
+        let password = link == nil && requirePassword ? newLinkPassword : nil
         do {
             let fresh = try await service.createFolderShareLink(
                 folderId: folderId, allowDownloads: allowDownloads, expiresInDays: (expiry ?? .never).days,
-                // First link: the password typed here. Replacement: keep the current one.
-                password: link == nil && requirePassword ? newLinkPassword : nil,
-                keepPassword: link != nil
+                // First link: the password typed here. Otherwise keep the current
+                // link's, including one made elsewhere since this sheet loaded
+                // (with no current link there's nothing to keep).
+                password: password,
+                keepPassword: password == nil
             )
             newLinkPassword = ""
             requirePassword = false

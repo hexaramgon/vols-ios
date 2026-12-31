@@ -186,7 +186,7 @@ final class ContentActions {
         // the block came (player, profile, DM, listing).
         if playerController.currentArtistUserId?.caseInsensitiveCompare(userId) == .orderedSame {
             mediaPlayer.reset()
-            playerController.resetForSignOut()
+            playerController.clearPlayback()
         } else {
             // …and every track of theirs waiting in the queue.
             playerController.removeQueuedTracks(byArtist: userId, username: username)

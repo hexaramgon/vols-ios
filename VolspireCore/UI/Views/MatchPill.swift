@@ -22,10 +22,10 @@ struct MatchPill: View {
             if let icon { LucideIcon(icon, .xs) }
             Text(label).font(.appCaptionMedium).lineLimit(1)
         }
-        .foregroundStyle(onImage ? Color.white : Color.vAccent)
+        .foregroundStyle(onImage ? Color.white : Color.vAccentText)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(onImage ? Color.black.opacity(0.55) : Color.vAccent.opacity(0.14), in: Capsule())
+        .background(onImage ? Color.black.opacity(0.55) : Color.vAccentText.opacity(0.14), in: Capsule())
         .fixedSize()
     }
 }

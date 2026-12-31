@@ -132,14 +132,35 @@ public final class PushNotificationManager {
 
     /// Best-effort: stop pushes to this device for the signing-out account.
     /// Must run BEFORE the local session is dropped (the RPC needs auth).
+    /// Given a few seconds at most, so a bad connection can't hold up signing
+    /// out; `sessionEnded()` stops the pushes on the device either way.
     public func deactivateForSignOut() async {
         guard let token = currentToken, client.auth.currentSession != nil else { return }
-        do {
-            try await client
-                .rpc("deactivate_push_token", params: ["p_token": token])
-                .execute()
-        } catch {
-            debugLog("[Push] deactivate_push_token failed: \(error)")
+        let client = client
+        let request = Task {
+            do {
+                try await client
+                    .rpc("deactivate_push_token", params: ["p_token": token])
+                    .execute()
+            } catch {
+                debugLog("[Push] deactivate_push_token failed: \(error)")
+            }
         }
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(3))
+            request.cancel()
+        }
+        await request.value
+        timeout.cancel()
+    }
+
+    /// The session is over (signed out here, or ended by the server): this
+    /// device stops receiving pushes until the next sign-in registers it
+    /// again (`enable()`), even when the server never heard about it — and the
+    /// old account's messages leave the lock screen.
+    func sessionEnded() {
+        UIApplication.shared.unregisterForRemoteNotifications()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        clearBadge()
     }
 }

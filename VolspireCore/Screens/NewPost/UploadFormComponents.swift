@@ -519,7 +519,7 @@ struct UploadCoverSection: View {
     }
 }
 
-// MARK: - Title + genre fields (track / release Details)
+// MARK: - Title field (track / release Details)
 
 /// A labeled one-line field in the upload shell, clamped at `limit`.
 struct UploadTextField: View {
@@ -539,33 +539,6 @@ struct UploadTextField: View {
                 .padding(.vertical, 13)
                 .uploadFieldShell()
                 .charLimited($text, limit, singleLine: true)
-        }
-    }
-}
-
-/// A labeled genre row that opens the picker (`GenrePickerSheet`).
-struct UploadGenreField: View {
-    var label = "Genre"
-    let genre: String
-    let onTap: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            UploadFieldLabel(label)
-            Button(action: onTap) {
-                HStack {
-                    Text(genre.isEmpty ? "Choose a genre" : genre)
-                        .font(.appBody)
-                        .foregroundStyle(genre.isEmpty ? Color.vText3 : Color.vText)
-                    Spacer()
-                    LucideIcon(.chevronDown, .sm).foregroundStyle(Color.vText3)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 13)
-                .uploadFieldShell()
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
         }
     }
 }
@@ -1097,92 +1070,6 @@ struct UploadTagInput: View {
         .buttonStyle(.plain)
         .transition(.opacity.combined(with: .scale(scale: 0.9)))
         .accessibilityLabel("Remove tag \(tag)")
-    }
-}
-
-// MARK: - Genre picker sheet (web GenreCombobox: searchable, allows custom)
-
-struct GenrePickerSheet: View {
-    @Binding var genre: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-
-    private var filtered: [String] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return trackGenres }
-        return trackGenres.filter { $0.localizedCaseInsensitiveContains(trimmed) }
-    }
-
-    private var customEntry: String? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trackGenres.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame })
-        else { return nil }
-        return trimmed
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // The app's sheet header (Collab Request / Respond).
-            SheetHeader(icon: .music, title: "Genre", subtitle: "Pick one, or type your own") { dismiss() }
-
-            HStack(spacing: 8) {
-                LucideIcon(.search, .sm)
-                    .foregroundStyle(Color.vText3)
-                TextField(
-                    "",
-                    text: $query,
-                    prompt: Text("Search genres…").foregroundStyle(Color.vText3)
-                )
-                .font(.appBody)
-                .foregroundStyle(Color.vText)
-                .autocorrectionDisabled()
-                // The query doubles as the custom genre, so it carries its cap.
-                .charLimited($query, InputLimits.genre, singleLine: true)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .uploadFieldShell()
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    if let customEntry {
-                        genreRow("Use \"\(customEntry)\"", value: customEntry)
-                    }
-                    ForEach(filtered, id: \.self) { option in
-                        genreRow(option, value: option)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .sheetBackground()
-    }
-
-    private func genreRow(_ label: String, value: String) -> some View {
-        Button {
-            genre = value
-            dismiss()
-        } label: {
-            HStack {
-                Text(label)
-                    .font(.appBody)
-                    .foregroundStyle(genre == value ? Color.vText : Color.vText2)
-                Spacer()
-                if genre == value {
-                    LucideIcon(.check, .sm)
-                        .foregroundStyle(Color.vText)
-                }
-            }
-            .padding(.vertical, 13)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 }
 

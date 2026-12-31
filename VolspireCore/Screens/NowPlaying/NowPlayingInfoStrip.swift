@@ -9,8 +9,8 @@ import Player
 import Services
 import SwiftUI
 
-/// A row below the Now Playing artwork: the About panel (description) plus
-/// the action column. The credit facepile lives beside the effects button.
+/// A row below the Now Playing artwork: the description, the artist's spinning
+/// avatar at the far right, and (flagged off) the action column. The credit facepile lives beside the effects button.
 struct NowPlayingInfoStrip: View {
     @Environment(PlayerController.self) var controller
     @State private var showAddToPlaylist = false
@@ -30,8 +30,10 @@ struct NowPlayingInfoStrip: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            infoPanel                // About + credit facepile (left)
-            actionsColumn            // Actions (right, no background)
+            infoPanel                // Description, with the artist at its right
+            if FeatureFlags.playerLibraryActions {
+                actionsColumn        // Actions (right, no background)
+            }
         }
         .frame(height: thumbSize)
         // Resolve the strip's geometry as one unit so it tracks the drag-to-dismiss
@@ -99,8 +101,6 @@ private extension NowPlayingInfoStrip {
     }
 
     var infoPanel: some View {
-        // One panel: About (description + tags) with the credit facepile on the
-        // header line — tapping the avatars slides up the full credits sheet.
         descriptionPanel
             // Bottom-align the content so it sits low, right above the title (rather
             // than floating in the middle of the strip with a big gap below it).
@@ -117,17 +117,11 @@ private extension NowPlayingInfoStrip {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    // The panel as a whole rides the strip's BOTTOM edge (see `infoPanel`): the
-    // About block left, the credits affordance right, with the panel's width as
-    // the horizontal space between them.
-    //
-    // The two are centred against EACH OTHER rather than sharing a bottom edge.
-    // The facepile is 28pt tall (24pt avatars + 2pt), while a one-line
-    // description is ~16pt — bottom-aligning left that single line sitting
-    // visibly below the "Credits" label it should read alongside. At the two-line
-    // cap the heights are near enough that centring looks the same as before.
+    // The panel rides the strip's BOTTOM edge (see `infoPanel`): the description
+    // left, the artist far right. The avatar's slot is as tall as the two-line
+    // cap, so it stays put; the text centres against it.
     var descriptionPanel: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 16) {
             // The whole About block opens the full About sheet — the strip
             // truncates (one description line, capped tag row + "…"), the
             // sheet shows everything.
@@ -163,9 +157,10 @@ private extension NowPlayingInfoStrip {
             }
             .buttonStyle(.plain)
             .disabled(!detailLoaded)
-            // The description gets the whole width up to the action column
-            // (the credits facepile that used to sit here moved out).
+            // The description gets the whole width up to the avatar.
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            SpinningArtistAvatar()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // One soft fade as the NEW detail lands — but a track change drops

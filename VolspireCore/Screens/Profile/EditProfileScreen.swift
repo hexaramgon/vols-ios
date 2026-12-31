@@ -24,6 +24,9 @@ struct EditProfileScreen: View {
     /// Band title — "Edit profile" from the profile page, "Profile" when
     /// pushed from Settings.
     var title: String = "Edit profile"
+    /// Opened to add your city (Explore's "Add your city"): the Location
+    /// field is focused on arrival.
+    var focusesLocation = false
 
     /// Clears the floating tab bar + (when present) the mini-player docked
     /// above it — same formula as Library / Messages / MediaCollection.
@@ -91,16 +94,36 @@ struct EditProfileScreen: View {
         .appNavBar(title: title, onBack: { dismiss() }) {
             saveButton
         }
-        .onAppear {
-            editUsername = viewModel.username
-            editBio = viewModel.bio
-            editLocation = viewModel.location
-            selectedTags = viewModel.tags
-            originalUsername = viewModel.username
-            originalBio = viewModel.bio
-            originalLocation = viewModel.location
-            originalTags = viewModel.tags
+        .task {
+            guard focusesLocation else { return }
+            // After the push settles — focusing mid-transition is dropped.
+            try? await Task.sleep(for: .milliseconds(450))
+            focusedField = .location
         }
+        // The page may open on a saved copy of the profile; when the fresh one
+        // lands, the fields you haven't touched follow it.
+        .onChange(of: loadedFields, initial: true) { _, loaded in seed(from: loaded) }
+    }
+
+    private struct LoadedFields: Equatable {
+        let username, bio, location: String
+        let tags: [String]
+    }
+
+    private var loadedFields: LoadedFields {
+        LoadedFields(username: viewModel.username, bio: viewModel.bio,
+                     location: viewModel.location, tags: viewModel.tags)
+    }
+
+    private func seed(from loaded: LoadedFields) {
+        if editUsername == originalUsername { editUsername = loaded.username }
+        if editBio == originalBio { editBio = loaded.bio }
+        if editLocation == originalLocation { editLocation = loaded.location }
+        if Set(selectedTags) == Set(originalTags) { selectedTags = loaded.tags }
+        originalUsername = loaded.username
+        originalBio = loaded.bio
+        originalLocation = loaded.location
+        originalTags = loaded.tags
     }
 
     /// Save only enables once the form differs from the loaded profile (or a new
@@ -495,12 +518,16 @@ private extension EditProfileScreen {
             let username = editUsername.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let bio = editBio.trimmingCharacters(in: .whitespacesAndNewlines)
             let location = editLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tags = selectedTags
+            // City changed → the Collab map is stale.
+            let mapChanged = editLocation != originalLocation
+            // Only what was edited here: everything else keeps the server's value.
             let success = await viewModel.saveProfile(
                 userId: userId,
-                username: username,
-                bio: bio,
-                location: location,
-                tags: selectedTags,
+                username: editUsername != originalUsername ? username : nil,
+                bio: editBio != originalBio ? bio : nil,
+                location: mapChanged ? location : nil,
+                tags: Set(tags) != Set(originalTags) ? tags : nil,
                 avatarURL: uploadedAvatarURL,
                 bannerURL: uploadedBannerURL
             )
@@ -513,12 +540,15 @@ private extension EditProfileScreen {
             selectedBannerData = nil
             uploadedAvatarURL = nil
             uploadedBannerURL = nil
-            // City changed → the Collab map is stale.
-            let mapChanged = location != originalLocation
-            originalUsername = username
-            originalBio = bio
-            originalLocation = location
-            originalTags = selectedTags
+            // The form now shows what was saved.
+            originalUsername = viewModel.username
+            originalBio = viewModel.bio
+            originalLocation = viewModel.location
+            originalTags = viewModel.tags
+            editUsername = originalUsername
+            editBio = originalBio
+            editLocation = originalLocation
+            selectedTags = originalTags
             if mapChanged {
                 Task { await feedStore.refreshLocationsAfterProfileChange() }
             }
@@ -617,6 +647,9 @@ final class LocationCompleter: NSObject, MKLocalSearchCompleterDelegate {
     }
 
     func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
-        suggestions = []
+        // Keep the last results: fast typing gets queries throttled or
+        // superseded (an error), and clearing on those made the list blink
+        // out and back between keystrokes. A real "no results" still clears
+        // (it arrives as an empty update, not an error).
     }
 }

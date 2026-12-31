@@ -345,7 +345,10 @@ private extension MediaCollectionScreen {
                         .opacity(viewModel.items.isEmpty && !info.isLoading ? 0.4 : 1)
                 }
 
-                if let source = info.downloadSource {
+                // Hidden behind FeatureFlags.offlineSaving, unless it's already
+                // saved (so it can be removed).
+                if let source = info.downloadSource,
+                   FeatureFlags.offlineSaving || downloads.isCollectionDownloaded(source) {
                     downloadButton(source)
                         .disabled(viewModel.items.isEmpty)
                         .opacity(viewModel.items.isEmpty && !info.isLoading ? 0.4 : 1)
@@ -558,7 +561,8 @@ private extension MediaCollectionScreen {
             trackId: item.id.value,
             onTap: { viewModel.onSelect(media: item.id) }
         ) {
-            if showSave {
+            // Hidden behind FeatureFlags.saving.
+            if FeatureFlags.saving, showSave {
                 Button {
                     // Haptic per direction (matches the old row behavior);
                     // the shared store flips the glyph optimistically.
@@ -668,8 +672,11 @@ private extension MediaCollectionScreen {
             .init(icon: .share2, title: "Share Track", dismissesSheet: false) {
                 ShareActions.shareTrack(title: media.meta.title, trackId: media.id.value)
             },
-            .init(icon: .listPlus, title: "Add to Playlist") { addToPlaylistMedia = media },
         ]
+        // Hidden behind FeatureFlags.playlists.
+        if FeatureFlags.playlists {
+            list.append(.init(icon: .listPlus, title: "Add to Playlist") { addToPlaylistMedia = media })
+        }
         if let onRemoveFromPlaylist {
             list.append(.init(icon: .circleMinus, title: removeLabel, isDestructive: true, awaitsCompletion: true) {
                 await onRemoveFromPlaylist(media)

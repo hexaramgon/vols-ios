@@ -2,12 +2,13 @@
 //  VolspireSplashView.swift
 //  Volspire
 //
-//  Animated splash exit: a spear thrust.
-//    1. The whole logo backs up (0-240 ms).
-//    2. It thrusts forward to the right, along the spear's line, and off screen (240-640 ms).
-//       The spear (stick + ball) jabs slightly ahead of the rest as it goes.
-//    3. The blue layer fades to reveal the app (560-800 ms). Total exit: 800 ms.
-//  The "volspire" wordmark sits near the bottom and fades out during the back-up (0-200 ms).
+//  The launch, on black throughout, in three moves:
+//    Loading   the logo, chips streaming out from behind it (SplashField).
+//    Turn      once the app is ready: the chips rush off past the edges, the logo settles
+//              into the lockup and the "volspire" wordmark comes up under it (0-900 ms).
+//    Exit      a spear thrust. The logo backs up, thrusts off to the right along the
+//              spear's line (the spear a little ahead), and the black fades to the app
+//              (900-1700 ms).
 //
 //  Every frame is computed from a clock (TimelineView), so the motion matches the
 //  web preview exactly. Every part is drawn as a vector Shape, so it stays sharp.
@@ -37,12 +38,12 @@
 //          }
 //      }
 //
-//  Layout: the logo and the wordmark are stacked as one lockup (logo on top, wordmark
-//  `wordmarkGap` below it), centered on screen as a group.
-//
-//  To avoid any visible jump, give your Launch Screen background #006BFC and the same
-//  lockup centered: use volspire-splash-lockup.svg (or the PNG) at 200 pt wide. It is the
-//  mark (from a `logoSize` of 180 pt) over the 200 pt wordmark, 16 pt apart, cropped tight.
+//  The launch screen (LaunchScreen.storyboard) is the first frame of this: black, with the
+//  logo (LaunchLogo@2x/@3x.png) exactly where it opens here, so the handoff is invisible.
+//  The PNGs are generated from `openingLogoSize` and VolspireLogo's paths by
+//  volspire-android/tools/gen_launch_mark.py; rerun it if either changes. Keep them out of
+//  the asset catalog, and the storyboard's colour inline: after an update iOS draws the
+//  launch screen with the OLD build's catalog.
 //
 
 import SwiftUI
@@ -55,20 +56,19 @@ struct VolspireSplashView: View {
     /// Called once the animation finishes. Remove the splash from the hierarchy here.
     var onFinished: () -> Void = {}
 
-    // The launch screen (Info.plist UILaunchScreen › UIImageName "LaunchMark")
-    // pre-draws this whole lockup (mark + wordmark) exactly where it sits here,
-    // so the handoff to this view is invisible and it then runs its exit.
-    // LaunchMark.pdf is generated from these three sizes + VolspireLogo's paths
-    // by volspire-android/tools/gen_launch_mark.py — rerun it if any change.
-
-    /// Size of the full 1000x1000 logo tile (the mark itself fills ~75% of it).
+    /// Size of the logo tile while loading, the mark centred on screen.
+    var openingLogoSize: CGFloat = 240
+    /// Size of the full 1000x1000 logo tile in the lockup (the mark itself
+    /// fills ~75% of it).
     var logoSize: CGFloat = 180
     /// Width of the "volspire" wordmark under the logo.
     var wordmarkWidth: CGFloat = 200
     /// Gap between the bottom of the mark and the top of the wordmark.
     var wordmarkGap: CGFloat = 16
 
-    /// When the exit started. nil = still holding the static lockup.
+    /// When it came on screen: the chips' clock.
+    @State private var startedAt: Date?
+    /// When the app was ready. nil = still loading.
     @State private var exitStart: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -77,7 +77,7 @@ struct VolspireSplashView: View {
     private var wordmarkHeight: CGFloat { wordmarkWidth * VolspireLogo.wordmarkAspect }
     private var lockupHeight: CGFloat { markHeight + wordmarkGap + wordmarkHeight }
     /// How far the logo tile's center sits from the screen center so the lockup is centered.
-    private var tileOffsetY: CGFloat {
+    private var lockupOffsetY: CGFloat {
         -lockupHeight / 2 - VolspireLogo.markTop * logoSize / 1000 + logoSize / 2
     }
 
@@ -85,14 +85,19 @@ struct VolspireSplashView: View {
         GeometryReader { geo in
             // Every frame is computed from the elapsed time, so the motion is exactly
             // the same as the web preview (no SwiftUI animation merging).
-            TimelineView(.animation(paused: exitStart == nil)) { context in
+            TimelineView(.animation(paused: startedAt == nil || (reduceMotion && exitStart == nil))) { context in
+                let clock = startedAt.map { max(0, context.date.timeIntervalSince($0)) } ?? 0
                 let ms = exitStart.map { context.date.timeIntervalSince($0) * 1000 } ?? 0
-                let f = SplashTimeline.frame(atMs: ms,
+                let turn = SplashTimeline.turn(atMs: reduceMotion ? 0 : ms)
+                let logoSize = mix(openingLogoSize * (reduceMotion ? 1 : SplashField.heartbeat(at: clock)), self.logoSize, turn.settle)
+                let tileOffsetY = mix(-VolspireLogo.markCenterOffset * logoSize / 1000, lockupOffsetY, turn.settle)
+                let f = SplashTimeline.frame(atMs: reduceMotion ? ms : ms - SplashTimeline.turnMs,
                                              thrustDistance: thrustDistance(screenWidth: geo.size.width),
                                              reduceMotion: reduceMotion)
 
                 ZStack {
-                    Color.volspireBlue
+                    SplashField(clock: reduceMotion ? SplashField.settled : clock, logoSize: openingLogoSize,
+                                leaving: turn.leaving)
 
                     // Helmet + arrow move together along the spear's axis.
                     VolspirePartShape(base: VolspireLogo.bodyAndArrow, pivot: .zero,
@@ -119,8 +124,8 @@ struct VolspireSplashView: View {
                         .fill(Color.volspireMark, style: FillStyle(eoFill: true))
                         .frame(width: wordmarkWidth, height: wordmarkHeight)
                         .position(x: geo.size.width / 2,
-                                  y: geo.size.height / 2 + lockupHeight / 2 - wordmarkHeight / 2)
-                        .opacity(f.wordmarkOpacity)
+                                  y: geo.size.height / 2 + lockupHeight / 2 - wordmarkHeight / 2 + 14 * (1 - turn.wordmark))
+                        .opacity(f.wordmarkOpacity * turn.wordmark)
                 }
                 .opacity(f.layerOpacity)
                 .allowsHitTesting(f.layerOpacity > 0.01)
@@ -128,10 +133,11 @@ struct VolspireSplashView: View {
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+        .onAppear { startedAt = startedAt ?? Date() }
         .task(id: isReady) {
             guard isReady, exitStart == nil else { return }
             exitStart = Date()
-            let total = reduceMotion ? SplashTimeline.reducedDurationMs : SplashTimeline.durationMs
+            let total = reduceMotion ? SplashTimeline.reducedDurationMs : SplashTimeline.turnMs + SplashTimeline.durationMs
             try? await Task.sleep(nanoseconds: UInt64(total * 1_000_000))
             onFinished()
         }
@@ -142,23 +148,42 @@ struct VolspireSplashView: View {
         let halfScreen = (screenWidth / 2) / (logoSize / 1000)
         return halfScreen + 500 - 141 + 80   // logo's left edge starts at x = 141
     }
+
+    private func mix(_ a: CGFloat, _ b: CGFloat, _ p: Double) -> CGFloat { a + (b - a) * CGFloat(p) }
 }
 
 // MARK: - Timeline
 
-/// The exit choreography, in milliseconds after `isReady` becomes true.
-/// Same numbers and curves as the web preview.
+/// The choreography once `isReady` becomes true, in milliseconds: the turn from
+/// the opening to the lockup, then the exit (`frame`, timed from its own 0).
+/// The exit has the same numbers and curves as the web preview.
 ///   0-240    whole logo backs up 70 units (spear 15 extra)          ease (.3, 0, .2, 1)
 ///   240-640  whole logo thrusts right along the spear axis, off screen  ease (.5, 0, .75, .3)
 ///   240-440  spear leads the helmet by 110 units, then rides along   ease (.2, .8, .3, 1)
 ///   240-360  the leg joins flush into the helmet where the spear was (linear)
 ///   0-200    wordmark fades out (linear)
-///   560-800  blue layer fades out (linear)
+///   560-800  black layer fades out (linear)
 enum SplashTimeline {
+    /// The turn, with a beat at the end to read the lockup.
+    static let turnMs: Double = 900
     static let durationMs: Double = 800
     static let reducedDurationMs: Double = 300
     /// Everything travels along the spear's axis (slightly upward to the right).
     static let spearSlope: CGFloat = -0.109
+
+    struct Turn {
+        /// 0 = the opening logo, 1 = in its place in the lockup.
+        var settle: Double
+        var wordmark: Double
+        /// 0 = the chips are drifting, 1 = they've all left the screen.
+        var leaving: Double
+    }
+
+    static func turn(atMs t: Double) -> Turn {
+        Turn(settle: settling(progress(t, 100, 560)),
+             wordmark: settling(progress(t, 340, 640)),
+             leaving: progress(t, 0, 520))
+    }
 
     struct Frame {
         var logoX: CGFloat = 0
@@ -168,6 +193,7 @@ enum SplashTimeline {
         var layerOpacity: Double = 1
     }
 
+    private static let settling = CubicBezier(0.3, 0, 0.2, 1)
     private static let backUp = CubicBezier(0.3, 0, 0.2, 1)
     private static let thrust = CubicBezier(0.5, 0, 0.75, 0.3)
     private static let jab = CubicBezier(0.2, 0.8, 0.3, 1)
@@ -300,6 +326,8 @@ enum VolspireLogo {
     /// Top and bottom of the visible mark inside the 1000-unit tile.
     static let markTop: CGFloat = 236.5
     static let markBottom: CGFloat = 815.5
+    /// How far the mark's middle sits below the tile's.
+    static let markCenterOffset: CGFloat = (markTop + markBottom) / 2 - 500
     /// Wordmark height / width.
     static let wordmarkAspect: CGFloat = 265.3 / 1000
 
@@ -335,8 +363,10 @@ enum VolspireLogo {
 // MARK: - Brand colors
 
 extension Color {
-    static let volspireBlue = Color(red: 0 / 255, green: 107 / 255, blue: 252 / 255)   // #006BFC
-    static let volspireMark = Color(red: 242 / 255, green: 249 / 255, blue: 255 / 255) // #F2F9FF
+    /// The marketing look's orchid: the welcome and the greeting.
+    static let volspireOrchid = Color(red: 181 / 255, green: 102 / 255, blue: 198 / 255) // #B566C6
+    /// Bone. LaunchLogo is drawn in the same colour.
+    static let volspireMark = Color(red: 239 / 255, green: 234 / 255, blue: 219 / 255) // #EFEADB
 }
 
 #Preview {

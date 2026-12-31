@@ -45,8 +45,10 @@ struct ConversationRow: View {
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if item.hasUnread {
-                            // Red unread dot (the app's shared unread colour).
-                            Circle().fill(Color.vUnread).frame(width: 8, height: 8)
+                            // Red unread dot (the app's shared unread colour),
+                            // breathing like the signup's photo ring.
+                            BreathingUnreadDot()
+                                .transition(.scale.combined(with: .opacity))
                         }
                     }
                 }
@@ -55,6 +57,32 @@ struct ConversationRow: View {
             .padding(.vertical, 12)
             .contentShape(.rect)
         }
-        .buttonStyle(RowHighlightButtonStyle(cornerRadius: 0))
+        .buttonStyle(RowHighlightButtonStyle(cornerRadius: 0, presses: true))
+        .animation(.smooth(duration: 0.3), value: item.hasUnread)
+    }
+}
+
+/// The unread dot with a slow ring swelling out of it and fading, over and
+/// over. Still with Reduce Motion.
+private struct BreathingUnreadDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathe = false
+
+    var body: some View {
+        Circle()
+            .fill(Color.vUnread)
+            .frame(width: 8, height: 8)
+            .background {
+                if !reduceMotion {
+                    Circle()
+                        .fill(Color.vUnread.opacity(0.4))
+                        .scaleEffect(breathe ? 2.4 : 1)
+                        .opacity(breathe ? 0 : 1)
+                        .animation(.easeOut(duration: 1.8).repeatForever(autoreverses: false), value: breathe)
+                        .onAppear { breathe = true }
+                        .onDisappear { breathe = false }
+                }
+            }
+            .accessibilityHidden(true)
     }
 }

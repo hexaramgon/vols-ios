@@ -150,6 +150,13 @@ struct ListingPostCard: View {
             Text("· \(MessageTime.ago(MessageTime.parse(listing.createdAt)))")
                 .font(.appCaption)
                 .foregroundStyle(Color.vText3)
+            // Yours, kept out of discovery (only you get this flag).
+            if listing.hiddenFromDiscovery == true {
+                Text("· Hidden")
+                    .font(.appCaptionMedium)
+                    .foregroundStyle(Color.vText3)
+                    .accessibilityLabel("Hidden from discovery")
+            }
         }
         .lineLimit(1)
     }

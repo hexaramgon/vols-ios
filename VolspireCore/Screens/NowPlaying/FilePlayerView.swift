@@ -44,6 +44,10 @@ struct FilePlayerView: View {
     /// made the waveform (and the faces on it) step forward and snap back.
     @State private var audioMoving = false
     @State private var lastTickElapsed: Double?
+    /// The playing audio's length (0 until known). Kept here rather than read
+    /// from `controller.progress`: that changes 10 times a second, and reading
+    /// it in this body redrew the whole page each time (see ProgressWatcher).
+    @State private var audioDuration: Double = 0
     /// The time under the playhead when the current drag began / now.
     @State private var scrubStart: Double?
     @State private var scrubTime: Double?
@@ -86,11 +90,10 @@ struct FilePlayerView: View {
     /// Audio is actually coming out — not just "playing" while the file is
     /// still downloading / loading (the waveform ran ahead of silence then).
     private var audioRunning: Bool {
-        isPlaying && !controller.isBuffering && (controller.progress?.duration ?? 0) > 0 && audioMoving
+        isPlaying && !controller.isBuffering && audioDuration > 0 && audioMoving
     }
     private var duration: Double {
-        let live = controller.progress?.duration ?? 0
-        return live > 0 ? live : (peaks?.duration ?? 0)
+        audioDuration > 0 ? audioDuration : (peaks?.duration ?? 0)
     }
     private var pointsPerSecond: CGFloat {
         Self.barPitch / CGFloat(max(peaks?.secondsPerBar ?? 0.2, 0.01))
@@ -106,6 +109,10 @@ struct FilePlayerView: View {
         model.replyingTo == nil && model.commentTimestamp != nil
             && (model.composerFocused || !model.commentText.isEmpty)
     }
+
+    /// The time under the playhead isn't moving by itself (paused, loading,
+    /// or held by a finger), so nothing needs redrawing on a clock.
+    private var clockStopped: Bool { !audioRunning || scrubStart != nil }
 
     /// The time under the playhead at `date`.
     private func time(at date: Date) -> Double {
@@ -206,9 +213,7 @@ struct FilePlayerView: View {
         .task(id: PeaksKey(fileId: fileId, url: fileId.flatMap { controller.audioURL(forFileId: $0) })) {
             await loadPeaks()
         }
-        // Guardrail: a waveform whose length doesn't match the audio's is
-        // someone else's (or a cut-short read) — drop it and draw it again.
-        .onChange(of: controller.progress?.duration) { _, _ in checkPeaksLength() }
+        .background { ProgressWatcher(onDuration: durationChanged, onElapsed: elapsedChanged) }
         .task(id: fileId) {
             await model.loadComments(trackId: nil, fileId: fileId)
         }
@@ -218,11 +223,6 @@ struct FilePlayerView: View {
             audioMoving = false
             lastTickElapsed = nil
             reanchor(force: true)
-        }
-        .onChange(of: controller.progress?.elapsedTime) { _, new in
-            if let new, let last = lastTickElapsed, new > last + 0.01, isPlaying { audioMoving = true }
-            lastTickElapsed = new
-            reanchor(force: false)
         }
         // Stopped / loading / another file: wait for the audio to move again.
         .onChange(of: isPlaying) { _, playing in if !playing { audioMoving = false } }
@@ -333,8 +333,9 @@ private extension FilePlayerView {
     /// bottom (two at most): each slides up as its moment plays, carries its
     /// time, and steps away a few seconds later. Tap one to hear its moment.
     var commentFeed: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { context in
-            let shown = feed(at: time(at: context.date))
+        let comments = comments
+        return TimelineView(.animation(minimumInterval: 0.25, paused: clockStopped)) { context in
+            let shown = feed(comments, at: time(at: context.date))
             VStack(spacing: 8) {
                 Spacer(minLength: 0)
                 ForEach(shown) { c in
@@ -350,7 +351,7 @@ private extension FilePlayerView {
         }
     }
 
-    func feed(at t: Double) -> [ApiTrackComment] {
+    func feed(_ comments: [ApiTrackComment], at t: Double) -> [ApiTrackComment] {
         let live = comments.filter { c in
             guard let start = c.timestampSeconds else { return false }
             let end = max(c.timestampEndSeconds ?? start, start + Self.feedSeconds)
@@ -400,10 +401,10 @@ private extension FilePlayerView {
         return Text(label)
             .font(.appCaption2Semibold)
             .monospacedDigit()
-            .foregroundStyle(Color.vAccent)
+            .foregroundStyle(Color.vAccentText)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.vAccent.opacity(0.14), in: Capsule())
+            .background(Color.vAccentText.opacity(0.14), in: Capsule())
     }
 }
 
@@ -411,7 +412,9 @@ private extension FilePlayerView {
 
 private extension FilePlayerView {
     var stage: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !audioRunning || scrubStart != nil)) { context in
+        // Picked out and sorted once here, not on every frame below.
+        let comments = comments
+        return TimelineView(.animation(minimumInterval: nil, paused: clockStopped)) { context in
             let t = time(at: context.date)
             ZStack {
                 if placing { rangeBand(at: t) }
@@ -420,7 +423,7 @@ private extension FilePlayerView {
                     // the previous file's leave at once (see `peaks`).
                     .id(peaks == nil ? nil : peaksFileId)
                     .transition(.opacity)
-                faces(at: t)
+                faces(comments, at: t)
                 playhead
                 if placing { myFace(at: t) }
             }
@@ -465,7 +468,7 @@ private extension FilePlayerView {
                                   height: amp * (canvas.height - base - 4) * 0.8)
                 let barTime = Double(i) * spb
                 let inRange = range.map { $0.contains(barTime) } ?? false
-                let ink = inRange ? Color.vAccent : Color.vText
+                let ink = inRange ? Color.vAccentText : Color.vText
                 context.fill(Path(roundedRect: up, cornerRadius: 1),
                              with: .color(played || inRange ? ink : ink.opacity(0.22)))
                 context.fill(Path(roundedRect: down, cornerRadius: 1),
@@ -494,13 +497,13 @@ private extension FilePlayerView {
         let x1 = cx + CGFloat(end - t) * pps
         return ZStack(alignment: .leading) {
             Rectangle()
-                .fill(Color.vAccent.opacity(stopped ? 0.16 : 0.07))
+                .fill(Color.vAccentText.opacity(stopped ? 0.16 : 0.07))
                 .frame(width: max(0, x1 - x0))
             if stopped {
                 HStack(spacing: 0) {
-                    Rectangle().fill(Color.vAccent).frame(width: 1.5)
+                    Rectangle().fill(Color.vAccentText).frame(width: 1.5)
                     Spacer(minLength: 0)
-                    Rectangle().fill(Color.vAccent).frame(width: 1.5)
+                    Rectangle().fill(Color.vAccentText).frame(width: 1.5)
                 }
                 .frame(width: max(0, x1 - x0))
             }
@@ -514,7 +517,7 @@ private extension FilePlayerView {
     }
 
     /// Everyone's comments, riding on the baseline at their moments.
-    func faces(at t: Double) -> some View {
+    func faces(_ comments: [ApiTrackComment], at t: Double) -> some View {
         let cx = width / 2
         let pps = pointsPerSecond
         let live = Set(TimedComments.liveComments(in: comments, at: t).map(\.id))
@@ -537,7 +540,7 @@ private extension FilePlayerView {
 
     var playhead: some View {
         Rectangle()
-            .fill(placing ? Color.vAccent : Color.vText)
+            .fill(placing ? Color.vAccentText : Color.vText)
             .frame(width: 2, height: Self.waveHeight)
             .allowsHitTesting(false)
     }
@@ -564,7 +567,7 @@ private extension FilePlayerView {
     }
 
     var timeReadout: some View {
-        TimelineView(.periodic(from: .now, by: 0.2)) { context in
+        TimelineView(.animation(minimumInterval: 0.2, paused: clockStopped)) { context in
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(time(at: context.date).asTimeString(style: .positional))
                     .font(.appTitle2Semibold)
@@ -620,10 +623,13 @@ private extension FilePlayerView {
 
 private extension FilePlayerView {
     /// The transport, centred: previous file · back 5s · play / pause ·
-    /// forward 5s · next file. The file skips are the quieter outer pair.
+    /// forward 5s · next file — the expanded track player's transport
+    /// (PlayerButtons, swipe-only) in this player's themed ink: the same
+    /// sizes, the same resting tier (64%) on every side control, the same
+    /// play circle.
     var controls: some View {
         HStack(spacing: 0) {
-            transportButton(.skipBack, size: 27, tint: .vText2, label: "Previous file") {
+            transportButton(.skipBack, label: "Previous file") {
                 // Always the previous FILE here (back 5 handles "a bit
                 // earlier"); the track player's rule restarted the current
                 // file whenever it was over 3 seconds in.
@@ -634,14 +640,13 @@ private extension FilePlayerView {
             Spacer(minLength: 0)
             // The track player's play / pause behaviour (instant swap, no
             // press dim, loading dim) in this player's own look.
-            PlayPauseCircleButton(diameter: 70, glyphSize: 28, fill: .vInverse, glyph: .vOnInverse,
-                                  filledGlyph: true, shadow: false)
+            PlayPauseCircleButton(diameter: 64, glyphSize: 28, fill: .vInverse, glyph: .vOnInverse,
+                                  shadow: false)
             Spacer(minLength: 0)
             jumpButton(by: 5)
             Spacer(minLength: 0)
-            transportButton(.skipForward, size: 27, tint: .vText2, label: "Next file") { controller.onForward() }
+            transportButton(.skipForward, label: "Next file") { controller.onForward() }
         }
-        .padding(.horizontal, 8)
     }
 
     /// ±5 seconds: the circular arrow with the number inside.
@@ -651,24 +656,30 @@ private extension FilePlayerView {
             seek(to: time(at: .now) + seconds)
         } label: {
             Image(systemName: seconds < 0 ? "gobackward.5" : "goforward.5")
-                .font(.system(size: 23, weight: .medium))
+                .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(Color.vText)
-                .frame(width: 52, height: 52)
-                .contentShape(Circle())
+                .opacity(Self.restingOpacity)
+                .frame(width: 48, height: 48)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(seconds < 0 ? "Back 5 seconds" : "Forward 5 seconds")
     }
 
-    func transportButton(_ icon: LucideIcon.Name, size: CGFloat, tint: Color, label: String,
+    /// The side controls' resting tier — the track player's (PlayerButtons).
+    static var restingOpacity: Double { 0.64 }
+
+    /// Previous / next file: the track player's filled 32pt skips.
+    func transportButton(_ icon: LucideIcon.Name, label: String,
                          action: @escaping () -> Void) -> some View {
         Button {
             Haptics.impact()
             action()
         } label: {
-            LucideIcon(icon, size: size)
-                .foregroundStyle(tint)
-                .frame(width: 52, height: 52)
+            LucideIcon(icon, size: 32)
+                .foregroundStyle(Color.vText)
+                .opacity(Self.restingOpacity)
+                .padding(8)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -717,6 +728,19 @@ private extension FilePlayerView {
 // MARK: - Actions
 
 private extension FilePlayerView {
+    func durationChanged(_ new: Double) {
+        audioDuration = new
+        // Guardrail: a waveform whose length doesn't match the audio's is
+        // someone else's (or a cut-short read) — drop it and draw it again.
+        checkPeaksLength()
+    }
+
+    func elapsedChanged(_ new: Double?) {
+        if let new, let last = lastTickElapsed, new > last + 0.01, isPlaying { audioMoving = true }
+        lastTickElapsed = new
+        reanchor(force: false)
+    }
+
     /// Draws from the copy the player has already downloaded (waits for it a
     /// little — it lands within moments of starting); falls back to fetching
     /// the file itself.
@@ -867,6 +891,21 @@ private extension FilePlayerView {
             }
             lastTickSecond = s
         }
+    }
+}
+
+/// Reads the 10-a-second playback progress on the player's behalf: only this
+/// empty view redraws on a tick.
+private struct ProgressWatcher: View {
+    let onDuration: (Double) -> Void
+    let onElapsed: (Double?) -> Void
+
+    @Environment(PlayerController.self) private var controller
+
+    var body: some View {
+        Color.clear
+            .onChange(of: controller.progress?.duration ?? 0, initial: true) { _, new in onDuration(new) }
+            .onChange(of: controller.progress?.elapsedTime) { _, new in onElapsed(new) }
     }
 }
 

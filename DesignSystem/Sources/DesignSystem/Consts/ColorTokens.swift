@@ -116,12 +116,16 @@ public extension Color {
 // MARK: - Fixed tokens (do not theme — status colours get a darker light variant for contrast)
 
 public extension Color {
-    /// The single accent — solid #006BFC. Send actions + "already on" states
-    /// (Following, Collaborator) only.
-    static let vAccent = Color(red: 0, green: 0x6B / 255, blue: 0xFC / 255)
-    /// The accent, lightened (#4D9BFF) — "on" toggles over the dark player
-    /// (shuffle / repeat), where the full #006BFC reads too deep.
-    static let vAccentLight = Color(red: 0x4D / 255, green: 0x9B / 255, blue: 1)
+    /// The single accent — solid #7C389F, deeper and bluer than the
+    /// logo/splash #B566C6 so white labels stay readable. Send actions +
+    /// "already on" states (Following, Collaborator) only.
+    static let vAccent = Color(red: 0x7C / 255, green: 0x38 / 255, blue: 0x9F / 255)
+    /// The accent, lightened (#C79EDB) — "on" toggles over the dark player
+    /// (shuffle / repeat), where the full accent reads too deep.
+    static let vAccentLight = Color(red: 0xC7 / 255, green: 0x9E / 255, blue: 0xDB / 255)
+    /// The accent as TEXT, thin lines and dots on the canvas (web `accent-text`):
+    /// the fill is too deep to read on dark, so dark takes the light one.
+    static let vAccentText = Color.dynamic(light: UIColor(vAccent), dark: UIColor(vAccentLight))
     /// Labels on accent / red / green fills and text over artwork — always white.
     static let vOnColor = Color.white
     /// Labels on bright (amber) fills — #0D0D0D.

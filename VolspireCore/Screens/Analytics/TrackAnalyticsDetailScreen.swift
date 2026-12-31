@@ -43,14 +43,10 @@ private extension TrackAnalyticsDetail {
         }
     }
 
-    /// "Genre · Uploaded Oct 3, 2026" — empty parts dropped.
+    /// "Uploaded Oct 3, 2026" (empty when the date is missing).
     var headerCaption: String {
-        var parts: [String] = []
-        if let genre = track.genre, !genre.isEmpty { parts.append(genre) }
-        if let date = track.createdAt {
-            parts.append("Uploaded \(date.formatted(.dateTime.month(.abbreviated).day().year()))")
-        }
-        return parts.joined(separator: " · ")
+        guard let date = track.createdAt else { return "" }
+        return "Uploaded \(date.formatted(.dateTime.month(.abbreviated).day().year()))"
     }
 
     /// Titled like the other blocks (the heading above the card, not a

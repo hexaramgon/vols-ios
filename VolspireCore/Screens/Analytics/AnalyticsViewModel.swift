@@ -22,7 +22,6 @@ struct TrackAnalyticsItem: Identifiable {
     let avgSeekCount: Double
     let dailyPlays: [ApiTrackAnalytics.DailyPlay]
     let sources: [String: Int]
-    let genre: String?
     let createdAt: Date?
 
     /// This track's plays per day over the last 30 days (oldest → today).
@@ -91,7 +90,6 @@ final class AnalyticsViewModel {
                     avgSeekCount: row.avgSeekCount,
                     dailyPlays: row.dailyPlays,
                     sources: row.sources,
-                    genre: row.genre,
                     createdAt: MessageTime.parse(row.createdAt),
                     dailyPlaysSeries: Self.dailySeries(from: row.dailyPlays)
                 )

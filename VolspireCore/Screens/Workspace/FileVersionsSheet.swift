@@ -120,7 +120,7 @@ struct FileVersionsSheet: View {
                         if version.isCurrent {
                             Text("Current")
                                 .font(.appCaption.weight(.semibold))
-                                .foregroundStyle(Color.vAccent)
+                                .foregroundStyle(Color.vAccentText)
                         }
                     }
                     Text(meta(version))

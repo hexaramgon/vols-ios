@@ -34,15 +34,11 @@ enum CollabRoles {
 
 extension HomeScreen {
     var playback: HomePlayback {
-        HomePlayback(currentId: currentTrackID, isPlaying: isPlaying) { track, queue in
-            handleTap(track, in: queue)
-        }
+        HomePlayback(player: playerController, viewModel: viewModel)
     }
 
-    /// Everyone but you; the first five headline the Spotlight.
     var collabPeople: [ExploreArtistItem] {
-        let me = dependencies.authManager.currentUserId?.lowercased()
-        return feedStore.artists.filter { $0.id.lowercased() != me }
+        feedStore.artists(besides: dependencies.authManager.currentUserId)
     }
 
     var collabTab: some View {
@@ -56,42 +52,12 @@ extension HomeScreen {
                 collabLoaded
             }
         }
-        // Every track, for Discover your taste (one page of 100, once).
+        // Discover your taste's pool (one page of 100, once).
         .task { await feedStore.loadAllTracksIfNeeded() }
         .task(id: selectedRoles) {
             await feedStore.setArtistRoles(Array(selectedRoles))
             await feedStore.loadArtistLocations()
         }
-    }
-
-    /// Every track — the web's "Fresh tracks" list (`get_home_feed`), plus
-    /// Popular Today / short tracks / snippets while it loads — de-duplicated:
-    /// Discover your taste's pool. Only tracks that can play.
-    var discoverPool: [HomeTrack] {
-        var seen = Set<String>()
-        let all = feedStore.allTracks + feedStore.popularTracks + feedStore.demos + feedStore.samples
-        return all.filter { $0.audioURL != nil && seen.insert($0.id).inserted }
-    }
-
-    /// "More like this" as a playlist-style page: the landed track first,
-    /// then every track, closest first.
-    func openMoreLikeThis(_ anchor: HomeTrack, _ ranked: [HomeTrack]) {
-        let items = ([anchor] + ranked).map { t in
-            Media(id: MediaID(t.id),
-                  meta: MediaMeta(artwork: t.coverURL, title: t.title, artist: t.artist, artistId: t.artistId, audioURL: t.audioURL))
-        }
-        // Start the list now, from the landed track: it becomes the queue, so
-        // Next plays the closest match (it used to only open the page, leaving
-        // the spin's one-track queue — Next had nothing to go to). Already
-        // playing, the landed track carries on without restarting.
-        Task { await dependencies.mediaPlayer.play(MediaID(anchor.id), queue: items) }
-        router.navigateToMedia(
-            items: items,
-            listMeta: .init(artwork: nil, title: "More like \(anchor.title)",
-                            subtitle: "Every track on Volspire, closest to this one first."),
-            showSave: false,
-            compactHeader: true
-        )
     }
 
     /// The first load failed with nothing to show (offline): charts, artists
@@ -103,6 +69,15 @@ extension HomeScreen {
 
     @ViewBuilder
     private var collabLoaded: some View {
+        if FeatureFlags.collabFirst && mode == .explore {
+            ExploreContent(viewModel: viewModel)
+        } else {
+            legacyCollabLoaded
+        }
+    }
+
+    @ViewBuilder
+    private var legacyCollabLoaded: some View {
             popularPanel
                 .loadingCrossfade(feedStore.loadState == .loaded)
                 .padding(.bottom, 16)
@@ -110,9 +85,9 @@ extension HomeScreen {
 
             // Under Popular Today: the track slot machine that learns your
             // taste (DiscoverTaste.swift).
-            if !discoverPool.isEmpty {
-                DiscoverTasteSection(pool: discoverPool, playback: playback) { anchor, ranked in
-                    openMoreLikeThis(anchor, ranked)
+            if !feedStore.discoverPool.isEmpty {
+                DiscoverTasteSection(pool: feedStore.discoverPool, playback: playback) { anchor, ranked in
+                    router.openMoreLikeThis(anchor, ranked, player: dependencies.mediaPlayer)
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 8)
@@ -140,7 +115,7 @@ extension HomeScreen {
                 Spacer()
                 if all.count > 5 {
                     // The whole chart as a playlist page (the Library's "See all").
-                    PillLinkButton(title: "Show all") { openPopular(all) }
+                    PillLinkButton(title: "Show all") { router.openPopular(all) }
                 }
             }
             .padding(.horizontal, 16)
@@ -190,20 +165,6 @@ extension HomeScreen {
                 .padding(.top, 6)
             }
         }
-    }
-
-    /// Popular Today as a playlist-style page (@volspire header, play/shuffle).
-    private func openPopular(_ tracks: [HomeTrack]) {
-        let items = tracks.map { t in
-            Media(id: MediaID(t.id),
-                  meta: MediaMeta(artwork: t.coverURL, title: t.title, artist: t.artist, artistId: t.artistId, audioURL: t.audioURL))
-        }
-        router.navigateToMedia(
-            items: items,
-            listMeta: .init(artwork: nil, title: "Popular Today", subtitle: "The most-played tracks on Volspire today."),
-            showSave: false,
-            compactHeader: true
-        )
     }
 
     // MARK: Role filter

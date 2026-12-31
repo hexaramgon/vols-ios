@@ -27,6 +27,7 @@ struct CompleteProfileScreen: View {
                 // the sign-in link, neither of which this mode renders. Backing
                 // out goes through `abandonProfileSetup()` (signs out) instead.
                 RegisterScreen(viewModel: viewModel) { _ in }
+                    .background(AuthCanvas())
             } else {
                 AuthCanvas()
             }

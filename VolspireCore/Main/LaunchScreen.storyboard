@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="32700.99.1234" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="lnc-vc-001">
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="22685"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="lnc-sc-001">
+            <objects>
+                <viewController id="lnc-vc-001" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="lnc-vw-001">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="NO" contentMode="center" image="LaunchLogo" translatesAutoresizingMaskIntoConstraints="NO" id="lnc-im-001">
+                                <rect key="frame" x="52.666666666666657" y="282" width="288" height="288"/>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="lnc-sa-001"/>
+                        <color key="backgroundColor" red="0.0510" green="0.0510" blue="0.0510" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="lnc-im-001" firstAttribute="centerX" secondItem="lnc-vw-001" secondAttribute="centerX" id="lnc-cx-001"/>
+                            <constraint firstItem="lnc-im-001" firstAttribute="centerY" secondItem="lnc-vw-001" secondAttribute="centerY" id="lnc-cy-001"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="lnc-fr-001" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="LaunchLogo" width="288" height="288"/>
+    </resources>
+</document>

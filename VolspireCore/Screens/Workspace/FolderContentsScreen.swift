@@ -501,10 +501,14 @@ private extension FolderContentsScreen {
             .frame(width: 44, height: 44)
             .coverShadow()
 
-            Text(displayName(file))
-                .font(.appFont.fileTitle)
-                .foregroundStyle(isCurrent ? Color.vText : Color.vTextRow)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(displayName(file))
+                    .font(.appFont.fileTitle)
+                    .foregroundStyle(isCurrent ? Color.vText : Color.vTextRow)
+                    .lineLimit(1)
+                // Who added it here.
+                uploaderLine(file, prefix: "Added by ")
+            }
 
             Spacer(minLength: 8)
 
@@ -520,6 +524,28 @@ private extension FolderContentsScreen {
         // Offline: only what's on the device plays (folder files never are).
         .offlineAvailability(playItem(for: file)?.audioURL)
         .id(file.id)
+    }
+
+    /// Who put a row here: their small avatar and "@name" ("You" for yours),
+    /// then any `details` ("MP3 · 3:12 · 4.2 MB").
+    @ViewBuilder
+    func uploaderLine(_ file: ApiFolderFile, prefix: String = "", details: String = "") -> some View {
+        let mine = viewModel.isMine(file)
+        let name = mine ? "You" : file.uploaderUsername.map { "@\($0)" }
+        let text = [name.map { prefix + $0 }, details.isEmpty ? nil : details]
+            .compactMap { $0 }.joined(separator: " · ")
+        if !text.isEmpty {
+            HStack(spacing: 5) {
+                if name != nil {
+                    AvatarView(url: workspaceStore.activityAvatarURL(file.uploaderProfileImageUrl),
+                               name: file.uploaderUsername, size: 14)
+                }
+                Text(text)
+                    .font(.appFont.fileSubtitle)
+                    .foregroundStyle(Color.vText3)
+                    .lineLimit(1)
+            }
+        }
     }
 
     /// File row: audio = a round play puck, others = a type-glyph tile; name
@@ -554,10 +580,8 @@ private extension FolderContentsScreen {
                     .font(.appFont.fileTitle)
                     .foregroundStyle(isCurrent ? Color.vText : Color.vTextRow)
                     .lineLimit(1)
-                let caption = viewModel.fileCaption(file)
-                if !caption.isEmpty {
-                    Text(caption).font(.appFont.fileSubtitle).foregroundStyle(Color.vText3).lineLimit(1)
-                }
+                // Who uploaded it, then "MP3 · 3:12 · 4.2 MB".
+                uploaderLine(file, details: viewModel.fileCaption(file))
             }
 
             Spacer(minLength: 8)

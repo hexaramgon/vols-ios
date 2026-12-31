@@ -19,7 +19,6 @@ struct HomeTrack: Identifiable, Hashable {
     let durationMs: Int?
     var artistId: String? = nil
     var artistAvatarURL: URL? = nil
-    var genre: String? = nil
     var hasVisual: Bool = false
     var lookingForCollab: Bool = false
     /// ISO upload time (Spotlight's "N plays · 3d").

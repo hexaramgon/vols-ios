@@ -138,6 +138,7 @@ extension Dependencies {
         ProfileSeeds.clear()
         ChatImageAspects.clear()
         AttachmentDownloads.removeAll()
+        HiddenTracks.clear()
         ImageCache.default.clearMemoryCache()
         ImageCache.default.clearDiskCache()
         // A push tapped while signed out belongs to the previous account —
@@ -180,6 +181,9 @@ extension Dependencies {
         let mediaState = DefaultMediaState()
         let mediaPlayer = MediaPlayer()
         mediaPlayer.mediaState = mediaState
+        mediaPlayer.autoplaysNext = {
+            UserDefaults.standard.object(forKey: SettingsKeys.autoplayNext) as? Bool ?? true
+        }
 
         let playerController = PlayerController()
         playerController.player = mediaPlayer

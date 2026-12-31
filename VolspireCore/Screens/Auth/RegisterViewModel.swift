@@ -84,6 +84,7 @@ final class RegisterViewModel {
     var existingAccountEmail: String?
     var usernameStatus: UsernameStatus = .idle
     var resendStatus: ResendStatus = .idle
+    private var resendCooldown: Task<Void, Never>?
 
     var avatarImage: UIImage?
     var bannerImage: UIImage?
@@ -95,13 +96,16 @@ final class RegisterViewModel {
     /// A verified session exists (signup returned one, the code was verified,
     /// or `.completeProfile` resumed one) — from here the wizard writes the
     /// profile row instead of signing up again.
-    private var hasSession = false
+    private(set) var hasSession = false
     /// `create_user` has succeeded; the photos step only updates it.
     private var profileCreated = false
     /// The username/location/roles the row was last written with — stepping
     /// back from photos and editing them makes `finish()` resend.
     private var savedProfileFields: String?
     private var profileFields: String { "\(username)|\(location)|\(submittedTags)" }
+    /// The collab opt-in as the server last confirmed it (off for a new
+    /// account); nil while a write's outcome isn't known.
+    private var savedOpenToCollab: Bool? = false
 
     private var usernameTask: Task<Void, Never>?
     private let authManager: AuthManager
@@ -325,12 +329,13 @@ final class RegisterViewModel {
         withAnimation(.smooth(duration: 0.35)) { step += 1 }
     }
 
+    /// The step Back goes to. Photos (4) goes back to the profile step, never
+    /// to the email code (3): the code was already used, or never needed.
+    var previousStep: Int { step == 4 ? 2 : step - 1 }
+
     func goBack() {
         slideForward = false
-        // `.completeProfile` jumps 2 → 4, so it has to come back the same way
-        // (3 is the email-code step, which that mode never runs).
-        let previous = (mode == .completeProfile && step == 4) ? 2 : step - 1
-        withAnimation(.smooth(duration: 0.35)) { step = previous }
+        withAnimation(.smooth(duration: 0.35)) { step = previousStep }
     }
 
     /// The only way out of `.completeProfile`: there is no screen behind it —
@@ -354,6 +359,7 @@ final class RegisterViewModel {
         existingAccount = false
         otpCode = ""
         verifyError = nil
+        resendCooldown?.cancel()
         resendStatus = .idle
         slideForward = false
         withAnimation(.smooth(duration: 0.35)) { step = 0 }
@@ -362,8 +368,10 @@ final class RegisterViewModel {
     // MARK: - Sign up + verification
 
     private func handleSignUp() async {
+        // The current error stays up until this resolves: clearing it on the
+        // tap made the question shift before anything had happened, then
+        // shift back when the same error returned.
         loading = true
-        error = nil
         // Hold the session so a verified signup doesn't yank the wizard away
         // before the profile + photos steps finish.
         authManager.holdSessionForOnboarding = true
@@ -375,6 +383,7 @@ final class RegisterViewModel {
             tags: submittedTags
         )
         loading = false
+        if outcome != nil { error = nil }
         switch outcome {
         case .existingAccount:
             existingAccount = true
@@ -392,6 +401,12 @@ final class RegisterViewModel {
     func verifyOtp() async {
         let code = otpCode.trimmingCharacters(in: .whitespaces)
         guard code.count == 6, !loading else { return }
+        // Already verified, and only the profile write after it failed: the
+        // code is used up, so carry on from there.
+        if hasSession {
+            await createProfileThenPhotos()
+            return
+        }
         loading = true
         verifyError = nil
         let verified = await authManager.verifySignupCode(email: email, code: code)
@@ -401,17 +416,10 @@ final class RegisterViewModel {
             await createProfileThenPhotos()
             return
         }
-        // Expired codes auto-resend so the user isn't left to figure out the
-        // recovery step (mirrors the web).
-        let message = (authManager.errorMessage ?? "").lowercased()
-        if message.contains("expired") || (message.contains("invalid") && message.contains("token")) {
-            otpCode = ""
-            _ = await authManager.resendSignupCode(email: email)
-            resendStatus = .sent
-            verifyError = "That code expired — we just sent you a new one."
-        } else {
-            verifyError = authManager.errorMessage ?? "That code didn't work. Try again or resend."
-        }
+        // Never resend by itself: a mistyped code and an expired one get the
+        // same answer, and a new code cancels the good one in the inbox.
+        verifyError = authManager.errorMessage ?? "That code didn't work. Try again or resend."
+        if verifyError?.lowercased().contains("expired") == true { otpCode = "" }
     }
 
     func resend() async {
@@ -419,7 +427,15 @@ final class RegisterViewModel {
         resendStatus = .sending
         let sent = await authManager.resendSignupCode(email: email)
         resendStatus = sent ? .sent : .idle
-        if !sent { verifyError = authManager.errorMessage }
+        verifyError = sent ? nil : authManager.errorMessage
+        guard sent else { return }
+        // Another one can be asked for after a minute (the server's own wait).
+        resendCooldown?.cancel()
+        resendCooldown = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            self?.resendStatus = .idle
+        }
     }
 
     // MARK: - Profile (create_user as soon as there's a session)
@@ -438,7 +454,6 @@ final class RegisterViewModel {
     private func ensureProfile() async -> Bool {
         if profileCreated { return true }
         loading = true
-        error = nil
         defer { loading = false }
         do {
             try await supabaseService.createUser(
@@ -451,6 +466,7 @@ final class RegisterViewModel {
             )
             profileCreated = true
             savedProfileFields = profileFields
+            error = nil
         } catch {
             if "\(error)".localizedCaseInsensitiveContains("username already taken") {
                 usernameStatus = .taken
@@ -464,12 +480,26 @@ final class RegisterViewModel {
             }
             return false
         }
-        // Best effort: the collab-map opt-in must never block signup — it can
-        // be flipped any time in Settings → Profile.
-        if openToCollab {
-            try? await supabaseService.setOpenToCollab(true)
-        }
+        // Best effort here: `finish()` sends it again if this didn't land.
+        await saveCollabOptIn()
         return true
+    }
+
+    /// Sends the collab opt-in when it differs from what the server has.
+    /// Returns false only when turning it OFF failed: opting in can wait (it's
+    /// in Settings), but nobody stays listed after switching it off here.
+    @discardableResult
+    private func saveCollabOptIn() async -> Bool {
+        let wanted = openToCollab
+        guard savedOpenToCollab != wanted else { return true }
+        savedOpenToCollab = nil
+        do {
+            try await supabaseService.setOpenToCollab(wanted)
+            savedOpenToCollab = wanted
+            return true
+        } catch {
+            return wanted
+        }
     }
 
     // MARK: - Finish (photos → update_user)
@@ -483,13 +513,18 @@ final class RegisterViewModel {
         // Normally already written when the session arrived; retried here in
         // case that attempt failed on the network.
         guard await ensureProfile() else { return }
-        guard avatarImage != nil || bannerImage != nil || savedProfileFields != profileFields else {
-            advanceToDone()
+        // Any earlier error stays up until this resolves (success leaves the
+        // screen; failure replaces it) — no shift on the tap.
+        loading = true
+        defer { loading = false }
+        guard await saveCollabOptIn() else {
+            error = "Couldn't save your profile. Please try again."
             return
         }
-        loading = true
-        error = nil
-        defer { loading = false }
+        guard avatarImage != nil || bannerImage != nil || savedProfileFields != profileFields else {
+            await enterApp()
+            return
+        }
 
         guard let userId = await authManager.sessionUserId() else {
             error = "Session expired. Please sign in again."
@@ -524,7 +559,7 @@ final class RegisterViewModel {
                 tags: submittedTags.isEmpty ? nil : submittedTags
             )
             savedProfileFields = profileFields
-            advanceToDone()
+            await enterApp()
         } catch {
             if "\(error)".localizedCaseInsensitiveContains("username already taken") {
                 usernameStatus = .taken
@@ -535,13 +570,12 @@ final class RegisterViewModel {
         }
     }
 
-    private func advanceToDone() {
-        slideForward = true
-        withAnimation(.smooth(duration: 0.35)) { step = 5 }
-    }
-
-    /// Final CTA — releases the held session so the app switches to the main UI.
+    /// Releases the held session so the app switches to the main UI — the end
+    /// of sign-up, straight from the photo step (there's no separate "all set"
+    /// page to tap through).
     func enterApp() async {
+        // The app opens with the welcome, then the walkthrough (TourCenter).
+        TourCenter.shared.newAccount(username: username)
         await authManager.finishOnboarding()
     }
 }

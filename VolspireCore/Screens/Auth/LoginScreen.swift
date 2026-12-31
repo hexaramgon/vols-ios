@@ -15,19 +15,37 @@ import Services
 import SwiftUI
 
 struct LoginScreen: View {
-    /// The pushed destinations — the welcome landing is the stack's root, so it
-    /// isn't one of them. A real `NavigationStack` path rather than a flag per
-    /// screen, so sign-in gets the system's interactive pop for free.
-    /// `signIn(existingEmail:)` carries the email when sign-up found it already
-    /// has an account — in the route, not `@State`, because this destination
-    /// closure is captured and would read a stale flag.
-    private enum Route: Hashable { case signIn(existingEmail: String? = nil), register, forgot }
+    /// Sign-in and register open OVER the welcome landing (a fade-and-lift
+    /// this screen runs itself, `accountOpen`) rather than being pushed onto a
+    /// stack with the welcome as its root. A push either slid (abrupt off
+    /// the blue welcome) or, as a zoom, brought the system's swipe-down
+    /// dismissal with it — which SwiftUI can't switch off, and which threw the
+    /// whole onboarding away mid-sign-up. Over the welcome there's no system
+    /// gesture at all; the pages' own chevron and edge swipe are the way back.
+    ///
+    /// Inside, sign-in and register are one place showing whichever `page` is
+    /// current; their "Sign in" / "Create account" links crossfade between
+    /// them. The account screen has its own stack for what's pushed from it
+    /// (password reset).
+    private enum Route: Hashable { case forgot }
+
+    /// The page inside `.account`. `visit` gives register a fresh wizard (and
+    /// view model) each time it's switched to. Carried in the value, not read
+    /// from `@State`, because the destination's builder is captured.
+    fileprivate enum AccountPage: Hashable {
+        case signIn(existingEmail: String?)
+        case register(visit: Int)
+    }
 
     @Environment(Dependencies.self) var dependencies
     @State private var email = ""
     @State private var password = ""
     @State private var isLoading = false
     @State private var path: [Route] = []
+    @State private var accountOpen = false
+    @State private var page: AccountPage = .register(visit: 0)
+    /// Counts trips to register, so each gets a fresh wizard.
+    @State private var registerVisits = 0
     /// Flips true after a failed email sign-in — only then does the
     /// "Forgot password?" link appear.
     @State private var loginFailed = false
@@ -37,30 +55,59 @@ struct LoginScreen: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            WelcomeScreen(
+        ZStack {
+            // Moves its own pieces out of the way (print off to the left,
+            // lockup and buttons down, its blue easing to the page colour in
+            // light) — never scaled as a whole, which resized the print.
+            BangWelcomeScreen(
                 onCreateAccount: startRegister,
-                onSignIn: { startSignIn() }
+                onSignIn: { startSignIn() },
+                departed: accountOpen
             )
-            .background(AuthCanvas())
-            .authNavigationChrome()
-            .navigationDestination(for: Route.self, destination: destination)
+
+            if accountOpen {
+                NavigationStack(path: $path) {
+                    AccountPages(page: $page) { page in accountPage(page) }
+                        .navigationDestination(for: Route.self, destination: destination)
+                }
+                // No page arrives: it has no background of its own, so the
+                // welcome's field carries straight through while the welcome's
+                // pieces move out and these pieces drift in (`AccountPages`).
+                // On the way back they drift off to the right.
+                .transition(.asymmetric(
+                    insertion: .identity,
+                    removal: .opacity.combined(with: .offset(x: 56))
+                ))
+                .zIndex(1)
+            }
         }
+        .background(AuthCanvas())
     }
 
     @ViewBuilder
     private func destination(_ route: Route) -> some View {
         switch route {
+        case .forgot:
+            ForgotPasswordFlow(initialEmail: email) {
+                authManager.setError(nil)
+                pop()
+            }
+            .authNavigationChrome(allowsSystemBack: false)
+        }
+    }
+
+    @ViewBuilder
+    private func accountPage(_ page: AccountPage) -> some View {
+        switch page {
         case let .signIn(existingEmail):
             loginForm(existingEmail: existingEmail)
-                .background(AuthCanvas())
                 .authNavigationChrome()
         case .register:
             // Built right here rather than hoisted into `@State` and read back:
-            // this closure is captured, so it can run before an assignment made
+            // this builder is captured, so it can run before an assignment made
             // in the same update lands, and an optional read as nil rendered a
-            // blank screen. RegisterScreen keeps it in its own `@State`, so the
-            // wizard still gets exactly one view model per push.
+            // blank screen. RegisterScreen keeps it in its own `@State`, and the
+            // page's `visit` (its identity) gives each switch here a fresh one.
             //
             // The wizard owns its own step-back, so the system pop is off; it
             // exits the stack explicitly through `onExit`.
@@ -77,39 +124,63 @@ struct LoginScreen: View {
                 }
             }
             .authNavigationChrome(allowsSystemBack: false)
-        case .forgot:
-            ForgotPasswordFlow(initialEmail: email) {
-                authManager.setError(nil)
-                pop()
-            }
-            .authNavigationChrome(allowsSystemBack: false)
         }
     }
 
+    /// Back one level: out of password reset, else off the account screen
+    /// to the welcome landing.
+    ///
+    /// Leaving with the keyboard up (sign-up's email page focuses on open)
+    /// puts the keyboard away first and fades the page once it's down —
+    /// doing both at once had the keyboard dropping through the fade.
     private func pop() {
-        guard !path.isEmpty else { return }
-        path.removeLast()
+        if !path.isEmpty {
+            path.removeLast()
+        } else if accountOpen {
+            // Nil target = the first responder; true if a field had focus.
+            let keyboardWasUp = UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+            )
+            Task { @MainActor in
+                if keyboardWasUp { try? await Task.sleep(for: .milliseconds(280)) }
+                withAnimation(Self.slide) { accountOpen = false }
+            }
+        }
     }
 
-    /// Opens the wizard on fresh state each visit — the destination builds the
-    /// view model, so there is no state to stage before pushing. REPLACES the
-    /// path (not append): switching between sign-in and register must never
-    /// stack the two forms — back always returns to the welcome landing.
+    /// Opens the wizard on fresh state each visit. From the welcome screen it
+    /// brings the account screen up; from sign-in it switches the page in
+    /// place — the two forms never stack, and back always returns to the
+    /// welcome landing.
     private func startRegister() {
         authManager.setError(nil)
-        path = [.register]
+        registerVisits += 1
+        show(.register(visit: registerVisits))
     }
 
     /// Same contract for sign-in: a fresh page (fields cleared — they live on
     /// this stack host, so they'd otherwise survive a round-trip through
-    /// register) and a REPLACED path, so back goes to the welcome landing.
-    /// `prefill`: sign-up found an existing account for this email.
+    /// register). `prefill`: sign-up found an existing account for this email.
     private func startSignIn(prefill: String? = nil) {
         authManager.setError(nil)
         email = prefill ?? ""
         password = ""
         loginFailed = false
-        path = [.signIn(existingEmail: prefill)]
+        show(.signIn(existingEmail: prefill))
+    }
+
+    /// The one curve for the account page's slide and the welcome's parallax.
+    private static let slide = Animation.spring(response: 0.5, dampingFraction: 0.92)
+
+    private func show(_ next: AccountPage) {
+        if accountOpen {
+            // Already on the account screen: crossfade to the other page.
+            path = []
+            withAnimation(.smooth(duration: 0.35)) { page = next }
+        } else {
+            page = next
+            withAnimation(Self.slide) { accountOpen = true }
+        }
     }
 
     /// The sign-in page. Its own view (fed live bindings) rather than a
@@ -130,7 +201,7 @@ struct LoginScreen: View {
             },
             onRegister: startRegister,
             onSwipeBack: {
-                if case .signIn = path.last { pop() }
+                if path.isEmpty { pop() }
             }
         )
     }
@@ -287,7 +358,7 @@ private struct ForgotPasswordFlow: View {
     @State private var newPassword = ""
     @State private var confirmPassword = ""
     @State private var isLoading = false
-    @State private var resent = false
+    @State private var resendState: AuthResendButton.ResendState = .idle
 
     private var authManager: AuthManager { dependencies.authManager }
 
@@ -397,10 +468,18 @@ private struct ForgotPasswordFlow: View {
                     Task { await verify() }
                 }
 
-                AuthResendButton(state: resent ? .sent : .idle) {
+                AuthResendButton(state: resendState) {
                     Task {
-                        resent = true
-                        _ = await authManager.sendPasswordReset(email: email)
+                        resendState = .sending
+                        // A failure shows through `authManager.errorMessage`.
+                        guard await authManager.sendPasswordReset(email: email) else {
+                            resendState = .idle
+                            return
+                        }
+                        resendState = .sent
+                        // Another one can be asked for after a minute.
+                        try? await Task.sleep(for: .seconds(60))
+                        resendState = .idle
                     }
                 }
             }
@@ -458,4 +537,28 @@ private struct ForgotPasswordFlow: View {
     @Previewable @State var dependencies = Dependencies.stub
     LoginScreen()
         .environment(dependencies)
+}
+
+// MARK: - Account pages
+
+/// Sign-in and register in one place: the current page, crossfading (with
+/// a hair of scale) when the links between them switch it. Transparent, over
+/// the welcome's field; on first appearance it cues its pieces to arrive.
+private struct AccountPages<Content: View>: View {
+    @Binding var page: LoginScreen.AccountPage
+    @ViewBuilder var content: (LoginScreen.AccountPage) -> Content
+
+    @State private var arrived = false
+
+    var body: some View {
+        ZStack {
+            content(page)
+                .id(page)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.authArrived, arrived)
+        .containerBackground(.clear, for: .navigation)
+        .onAppear { arrived = true }
+    }
 }

@@ -154,7 +154,10 @@ extension ConversationViewModel {
 @MainActor
 final class ConversationViewModel {
 
-    var messages: [ChatMessage] = []
+    var messages: [ChatMessage] = [] {
+        // Kept for the next open of this thread (InboxStore's thread cache).
+        didSet { inbox?.cacheThread(convoId, messages: messages, hasOlder: hasOlder) }
+    }
     var loadingState: LoadState = .idle
     var draft = ""
     var isSending = false
@@ -200,22 +203,21 @@ final class ConversationViewModel {
     /// mid-transition stutters — so the fetch overlaps the push, but the heavy
     /// first render waits until the transition has settled. Costs nothing on a
     /// slow network (the delay runs concurrently with the fetch).
+    /// Shows a reopened thread's cached messages at once; `load` then
+    /// refreshes them in place.
+    func seed(from cached: InboxStore.CachedThread) {
+        hasOlder = cached.hasOlder
+        messages = cached.messages
+        loadingState = .loaded
+    }
+
     func load(settleDelay: Duration = .zero) async {
         if messages.isEmpty { loadingState = .loading }
         async let settled: Void = Self.sleep(settleDelay)
         do {
-            let rows = try await service.getConvoMessages(convoId: convoId, limit: Self.pageSize, offset: 0)
-            let mapped = (await mapAll(rows)).sorted { $0.createdAt < $1.createdAt }
+            let latest = try await fetchLatest()
             await settled
-            // A reload (e.g. after a collab-gate rejection) replaces the latest
-            // page but keeps any earlier pages the user already loaded.
-            let fresh = Set(mapped.map(\.id))
-            let oldest = mapped.first?.createdAt ?? .distantFuture
-            let olderKept = messages.filter {
-                !fresh.contains($0.id) && !$0.id.hasPrefix("local-") && $0.createdAt < oldest
-            }
-            if olderKept.isEmpty { hasOlder = rows.count == Self.pageSize }
-            messages = olderKept + mapped
+            apply(latest)
             loadingState = .loaded
             // The two follow-up chains are independent of each other — running
             // them concurrently collapses the old 4-deep serial tail
@@ -230,6 +232,62 @@ final class ConversationViewModel {
             await settled
             loadingState.fail(error, ifEmpty: messages.isEmpty)
         }
+    }
+
+    /// The newest messages as the server has them, plus what was on screen
+    /// when they were asked for (so `apply` can tell rows the server no longer
+    /// has from rows added while the request ran).
+    private struct Latest {
+        var messages: [ChatMessage]
+        let known: Set<String>
+        /// Reaches back to a row already on screen, or to the thread's start.
+        var joins: Bool
+        var hasMoreBefore: Bool
+    }
+
+    /// Fetches the newest page — and, after a long absence, the pages before
+    /// it until they meet the rows on screen, so no stretch in between is
+    /// skipped (paging further back goes by count and would never fill it).
+    private func fetchLatest() async throws -> Latest {
+        let known = Set(messages.map(\.id).filter { !$0.hasPrefix("local-") })
+        var rows: [ApiConvoMessage] = []
+        var hasMoreBefore = true
+        var joins = known.isEmpty
+        for _ in 0 ..< Self.maxCatchUpPages {
+            let page = try await service.getConvoMessages(convoId: convoId, limit: Self.pageSize, offset: rows.count)
+            let have = Set(rows.map(\.messageId))
+            rows += page.filter { !have.contains($0.messageId) }
+            hasMoreBefore = page.count == Self.pageSize
+            joins = joins || !hasMoreBefore || page.contains { known.contains($0.messageId) }
+            if joins { break }
+        }
+        return Latest(messages: await mapAll(rows).sorted { $0.createdAt < $1.createdAt },
+                      known: known, joins: joins, hasMoreBefore: hasMoreBefore)
+    }
+
+    /// How far back to look for the rows on screen before starting over from
+    /// the newest messages.
+    private static let maxCatchUpPages = 4
+
+    /// Merges fetched messages into the thread in one step (no suspension, so
+    /// a send or another merge can't slip in between and duplicate a row).
+    /// Keeps unsent rows, anything added while the fetch ran, and the earlier
+    /// pages already loaded.
+    private func apply(_ latest: Latest) {
+        let fetched = Set(latest.messages.map(\.id))
+        let oldest = latest.messages.first?.createdAt ?? .distantFuture
+        var keptEarlier = false
+        let kept = messages.filter { m in
+            if fetched.contains(m.id) { return false }
+            if m.id.hasPrefix("local-") || !latest.known.contains(m.id) { return true }
+            // Older than what was fetched — kept only if the two stretches meet.
+            guard latest.joins, m.createdAt < oldest else { return false }
+            keptEarlier = true
+            return true
+        }
+        if !keptEarlier { hasOlder = latest.hasMoreBefore }
+        let merged = (kept + latest.messages).sorted { $0.createdAt < $1.createdAt }
+        if merged != messages { messages = merged }
     }
 
     /// mark-read + dot/badge true-up (their internal order is a real dependency).
@@ -314,11 +372,17 @@ final class ConversationViewModel {
         } catch {
             debugLog("[ConversationVM] send: \(error)")
             messages.removeAll { $0.id == tempId }
-            draft = text   // restore the unsent text so it isn't lost
-            inbox?.setDraft(text, for: convoId)   // …even if the screen closes
+            restoreDraft(text)
             await handleCollabGateRejection(error)
         }
         isSending = false
+    }
+
+    /// Puts unsent text back in the composer, ahead of anything typed since —
+    /// and in the stored draft, in case the screen has closed.
+    private func restoreDraft(_ text: String) {
+        draft = [text, draft].filter { !$0.isEmpty }.joined(separator: "\n").capped(at: Self.maxMessageLength)
+        inbox?.setDraft(draft, for: convoId)
     }
 
     /// The server is authoritative on the collab gate, so it can refuse a send
@@ -333,6 +397,8 @@ final class ConversationViewModel {
     }
 
     /// Uploads + sends an attachment (with an optional caption from the draft).
+    /// False when it wasn't sent: the caption is back in the composer, and the
+    /// caller restages the file.
     /// Mirrors the server's `send_message_with_attachment` MIME allowlist so the
     /// client rejects unsupported files up front instead of uploading then failing.
     static let allowedAttachmentTypes: Set<String> = [
@@ -344,10 +410,14 @@ final class ConversationViewModel {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ]
 
-    func sendAttachment(data: Data, fileName: String, fileType: String, caption: String) async {
+    @discardableResult
+    func sendAttachment(data: Data, fileName: String, fileType: String, caption: String) async -> Bool {
         // An attachment is a message: same gate, checked before the upload so a
         // blocked send never puts bytes in storage.
-        guard let userId = currentUserId, !isSending, composerReady, collabRequestGate == nil else { return }
+        guard let userId = currentUserId, !isSending, composerReady, collabRequestGate == nil else {
+            restoreDraft(caption)
+            return false
+        }
 
         // Strip EXIF/GPS from still images by re-encoding to JPEG off the main
         // thread. (Avatars/covers already do this; the DM path previously shipped
@@ -363,7 +433,8 @@ final class ConversationViewModel {
                 ImageSanitizer.jpegStrippingMetadata(data)
             }).value else {
                 attachmentError = "Couldn't read that image."
-                return
+                restoreDraft(caption)
+                return false
             }
             uploadData = cleaned
             uploadName = (fileName as NSString).deletingPathExtension + ".jpg"
@@ -375,7 +446,8 @@ final class ConversationViewModel {
             let ext = named.isEmpty ? (fileType == "video/mp4" ? "mp4" : "mov") : named
             guard let cleaned = await VideoTranscoder.removingMetadata(data, fileExtension: ext) else {
                 attachmentError = "Couldn't read that video."
-                return
+                restoreDraft(caption)
+                return false
             }
             uploadData = cleaned
             // Matches the container removingMetadata wrote.
@@ -387,15 +459,18 @@ final class ConversationViewModel {
         let maxBytes = StorageBucket.messageAttachments.maxUploadBytes
         guard uploadData.count <= maxBytes else {
             attachmentError = FileTooLargeError(maxBytes: maxBytes).localizedDescription
-            return
+            restoreDraft(caption)
+            return false
         }
         guard Self.allowedAttachmentTypes.contains(uploadType) else {
             attachmentError = "That file type isn't supported."
-            return
+            restoreDraft(caption)
+            return false
         }
 
         let text = caption.trimmingCharacters(in: .whitespacesAndNewlines).capped(at: Self.maxMessageLength)
         isSending = true
+        defer { isSending = false }
         let tempId = "local-\(UUID().uuidString)"
         let sentAt = Date()
         messages.append(ChatMessage(id: tempId, text: text, isFromMe: true, createdAt: sentAt,
@@ -423,13 +498,15 @@ final class ConversationViewModel {
             }
             let label = text.isEmpty ? Self.attachmentLabel(uploadType) : text
             inbox?.threadLatestChanged(convoId: convoId, preview: label, at: sentAt, fromMe: true)
+            return true
         } catch {
             debugLog("[ConversationVM] sendAttachment: \(error)")
             messages.removeAll { $0.id == tempId }
             attachmentError = "Couldn't send the attachment."
+            restoreDraft(caption)
             await handleCollabGateRejection(error)
+            return false
         }
-        isSending = false
     }
 
     /// Fallback poll while the thread is on screen. New messages normally
@@ -462,26 +539,14 @@ final class ConversationViewModel {
     }
 
     private func mergeLatest() async {
-        guard let rows = try? await service.getConvoMessages(convoId: convoId, limit: Self.pageSize, offset: 0) else { return }
-        let mapped = await mapAll(rows)
-        let existing = Set(messages.map(\.id))
-        let fresh = mapped.filter { !existing.contains($0.id) }
-
-        // Sync request status on rows we already have — it flips when the other
-        // party (or another device) responds while the thread is open, and the
-        // header's Pending chip / ✕✓ buttons key off it.
-        let byId = Dictionary(mapped.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for i in messages.indices {
-            if let updated = byId[messages[i].id], updated.requestStatus != messages[i].requestStatus {
-                messages[i].requestStatus = updated.requestStatus
-            }
-        }
+        guard let latest = try? await fetchLatest() else { return }
+        let before = Set(messages.map(\.id))
+        apply(latest)
+        let fresh = latest.messages.filter { !before.contains($0.id) }
 
         await refreshAttachmentLinks()
 
         guard !fresh.isEmpty else { return }
-        messages.append(contentsOf: fresh)
-        messages.sort { $0.createdAt < $1.createdAt }
         // Keep the list row's preview/order live while the thread is open.
         if let last = messages.last {
             let label = last.text.isEmpty ? Self.attachmentLabel(last.attachmentType ?? "") : last.text
@@ -606,9 +671,9 @@ final class ConversationViewModel {
         setRequestStatus(message.id, accept ? "accepted" : "rejected")
         do {
             if accept {
-                try await service.acceptRequest(requestId: requestId)
+                try await service.acceptRequest(requestId: requestId, from: otherUserId)
             } else {
-                try await service.rejectRequest(requestId: requestId)
+                try await service.rejectRequest(requestId: requestId, from: otherUserId)
             }
             // The Requests bucket and any mounted profile's collab badge
             // re-derive from the shared stores. This thread IS the pair's DM,
@@ -637,7 +702,7 @@ final class ConversationViewModel {
         let previous = message.requestStatus
         setRequestStatus(message.id, "withdrawn")
         do {
-            try await service.withdrawCollabRequest(requestId: requestId)
+            try await service.withdrawCollabRequest(requestId: requestId, to: otherUserId)
             inbox?.requestStatusChanged(convoId: convoId, status: "withdrawn")
             if let otherUserId {
                 social?.setCollabStatus("none", userId: otherUserId, convoId: nil)

@@ -57,12 +57,13 @@ struct ChatThread: View {
     @Bindable var viewModel: ConversationViewModel
     /// The other participant's handle — used by the collab status messages.
     let otherUsername: String
+    /// First open: the messages settle in. False for a cached reopen.
+    var animatesIn = true
     @Environment(\.openURL) private var openURL
     @Environment(AvatarPreviewState.self) private var avatarPreview
     @Environment(PlayerController.self) private var playerController
     @Environment(Router.self) private var router
 
-    @FocusState private var inputFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     /// The latest message is in view (live, from the scroll geometry).
     @State private var isAtBottom = true
@@ -96,14 +97,12 @@ struct ChatThread: View {
     /// The thread's backing UIScrollView — keep-your-place on prepend sets its
     /// offset directly (SwiftUI's ScrollPosition is ignored mid-fling).
     @State private var threadScroll = EnclosingScrollView.Box()
+    /// Opening the thread: the latest messages slide in from their own sides,
+    /// newest first (`bubbleArrive`) — once per open.
+    @State private var threadArrived = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let bottomAnchor = "thread-bottom"
-
-    private var canSend: Bool {
-        let hasText = !viewModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (hasText || pendingAttachment != nil) && !viewModel.isSending
-            && viewModel.composerReady && viewModel.collabRequestGate == nil
-    }
 
     var body: some View {
         Group {
@@ -147,7 +146,9 @@ struct ChatThread: View {
                 } else if let gate = viewModel.collabRequestGate {
                     gatedNotice(gate).transition(.opacity)
                 } else {
-                    inputBar.transition(.opacity)
+                    ChatComposer(viewModel: viewModel, pendingAttachment: $pendingAttachment,
+                                 showAttachSheet: $showAttachSheet)
+                        .transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.2), value: viewModel.composerReady)
@@ -227,7 +228,8 @@ struct ChatThread: View {
                 }
             })
         }
-        if target.isAudio {
+        // Hidden behind FeatureFlags.addToWorkspace.
+        if FeatureFlags.addToWorkspace, target.isAudio {
             actions.append(.init(icon: .folderPlus, title: "Add to Workspace", subtitle: "Copy this file into a folder") {
                 workspaceTarget = target
             })
@@ -271,18 +273,24 @@ struct ChatThread: View {
                     }
                     ForEach(Array(viewModel.messages.enumerated()), id: \.element.id) { index, msg in
                         let divider = shouldShowDivider(at: index)
-                        if divider { timeDivider(msg.createdAt) }
+                        // Newest first: order = distance from the latest,
+                        // capped (everything above the fold arrives together).
+                        let order = min(viewModel.messages.count - 1 - index, 12)
+                        if divider { timeDivider(msg.createdAt).bubbleArrive(order, fromMe: nil) }
                         bubble(msg, tail: endsGroup(at: index))
                             .padding(.top, divider ? 2 : (startsGroup(at: index) ? 9 : 2))
+                            .bubbleArrive(order, fromMe: msg.isFromMe)
                             .id(msg.id)
                         // The request's lifecycle as its own system-style message
                         // right under the request bubble (replaces the old pill).
                         if msg.isCollabRequest {
                             collabStatusMessage(msg)
+                                .bubbleArrive(order, fromMe: nil)
                         }
                     }
                     Color.clear.frame(height: 1).id(bottomAnchor)
                 }
+                .environment(\.blurArrived, threadArrived || reduceMotion || !animatesIn)
                 .padding(.horizontal, ViewConst.screenPaddings)
                 .padding(.vertical, 10)
                 .background(EnclosingScrollView(box: threadScroll))
@@ -321,7 +329,13 @@ struct ChatThread: View {
             .onChange(of: viewModel.messages.last?.id) { _, _ in scrollToBottom(proxy, animated: true) }
             // `defaultScrollAnchor` alone can land at the top when messages arrive
             // after first layout — force the bottom once the list is on screen.
-            .onAppear { DispatchQueue.main.async { scrollToBottom(proxy, animated: false) } }
+            .onAppear {
+                DispatchQueue.main.async {
+                    scrollToBottom(proxy, animated: false)
+                    // Pinned first, then the bubbles settle in.
+                    threadArrived = true
+                }
+            }
             // The tab root sets `.ignoresSafeArea(.keyboard)`, so the keyboard's
             // layout shift here isn't reflected in the scroll until nudged — re-pin
             // to the bottom when the keyboard opens (deferred so the bottom inset
@@ -542,7 +556,7 @@ struct ChatThread: View {
             // Yours: the brand accent with white type (iMessage-style), so your
             // side of the thread reads at a glance; theirs stays neutral.
             .foregroundStyle(isFromMe ? Color.vOnColor : Color.vText)
-            .tint(isFromMe ? Color.vOnColor : Color.vAccent)
+            .tint(isFromMe ? Color.vOnColor : Color.vAccentText)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
@@ -713,7 +727,7 @@ struct ChatThread: View {
     // MARK: Input
 
     /// Replaces the composer while a collab request (either side's) is
-    /// unanswered or declined. Same chrome as `inputBar` (hairline + `vBase` bleeding into the
+    /// unanswered or declined. Same chrome as `ChatComposer` (hairline + `vBase` bleeding into the
     /// safe area) so the bottom of the screen doesn't change shape.
     private func gatedNotice(_ gate: CollabRequestGate) -> some View {
         HStack(alignment: .top, spacing: 10) {
@@ -733,7 +747,70 @@ struct ChatThread: View {
         }
     }
 
-    private var inputBar: some View {
+    // MARK: Attachment pickers
+
+    /// Stages the picked photo in the input bar (does not send).
+    private func handlePhoto(_ item: PhotosPickerItem?) {
+        guard let item else { return }
+        Task {
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                let utype = item.supportedContentTypes.first
+                let mime = utype?.preferredMIMEType ?? "image/jpeg"
+                let ext = utype?.preferredFilenameExtension ?? "jpg"
+                let name = "photo-\(Int(Date().timeIntervalSince1970)).\(ext)"
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    pendingAttachment = PendingAttachment(
+                        data: data, fileName: name, fileType: mime, previewImage: UIImage(data: data)
+                    )
+                }
+            }
+            photoItem = nil
+        }
+    }
+
+    /// Stages the picked file in the input bar (does not send).
+    private func handleFile(_ result: Result<[URL], Error>) {
+        guard case let .success(urls) = result, let url = urls.first else { return }
+        // Shared scoped-access dance; denied access or a failed read = silent
+        // skip, but an over-cap file says so (checked before it's read in).
+        let data: Data
+        do {
+            guard let read = try SecurityScopedFile.read(url, maxBytes: StorageBucket.messageAttachments.maxUploadBytes) else { return }
+            data = read
+        } catch let error as FileTooLargeError {
+            viewModel.attachmentError = error.localizedDescription
+            return
+        } catch {
+            return
+        }
+        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let preview = mime.hasPrefix("image") ? UIImage(data: data) : nil
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+            pendingAttachment = PendingAttachment(
+                data: data, fileName: url.lastPathComponent.cappedFileName, fileType: mime, previewImage: preview
+            )
+        }
+    }
+}
+
+// MARK: - Composer
+
+/// The input bar. Its own view so that typing only redraws the bar: the draft
+/// is read here and nowhere in `ChatThread`, whose message list isn't lazy.
+private struct ChatComposer: View {
+    let viewModel: ConversationViewModel
+    @Binding var pendingAttachment: PendingAttachment?
+    @Binding var showAttachSheet: Bool
+
+    @FocusState private var inputFocused: Bool
+
+    private var canSend: Bool {
+        let hasText = !viewModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return (hasText || pendingAttachment != nil) && !viewModel.isSending
+            && viewModel.composerReady && viewModel.collabRequestGate == nil
+    }
+
+    var body: some View {
         VStack(spacing: 8) {
             if let att = pendingAttachment {
                 attachmentPreview(att)
@@ -851,57 +928,16 @@ struct ChatThread: View {
             withAnimation(.easeOut(duration: 0.2)) { pendingAttachment = nil }
             viewModel.draft = ""
             Task {
-                await viewModel.sendAttachment(
+                let sent = await viewModel.sendAttachment(
                     data: att.data, fileName: att.fileName, fileType: att.fileType, caption: caption
                 )
+                // Not sent: back in the bar, unless something else was picked since.
+                if !sent, pendingAttachment == nil {
+                    withAnimation(.easeOut(duration: 0.2)) { pendingAttachment = att }
+                }
             }
         } else {
             Task { await viewModel.send() }
-        }
-    }
-
-    // MARK: Attachment pickers
-
-    /// Stages the picked photo in the input bar (does not send).
-    private func handlePhoto(_ item: PhotosPickerItem?) {
-        guard let item else { return }
-        Task {
-            if let data = try? await item.loadTransferable(type: Data.self) {
-                let utype = item.supportedContentTypes.first
-                let mime = utype?.preferredMIMEType ?? "image/jpeg"
-                let ext = utype?.preferredFilenameExtension ?? "jpg"
-                let name = "photo-\(Int(Date().timeIntervalSince1970)).\(ext)"
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    pendingAttachment = PendingAttachment(
-                        data: data, fileName: name, fileType: mime, previewImage: UIImage(data: data)
-                    )
-                }
-            }
-            photoItem = nil
-        }
-    }
-
-    /// Stages the picked file in the input bar (does not send).
-    private func handleFile(_ result: Result<[URL], Error>) {
-        guard case let .success(urls) = result, let url = urls.first else { return }
-        // Shared scoped-access dance; denied access or a failed read = silent
-        // skip, but an over-cap file says so (checked before it's read in).
-        let data: Data
-        do {
-            guard let read = try SecurityScopedFile.read(url, maxBytes: StorageBucket.messageAttachments.maxUploadBytes) else { return }
-            data = read
-        } catch let error as FileTooLargeError {
-            viewModel.attachmentError = error.localizedDescription
-            return
-        } catch {
-            return
-        }
-        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        let preview = mime.hasPrefix("image") ? UIImage(data: data) : nil
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-            pendingAttachment = PendingAttachment(
-                data: data, fileName: url.lastPathComponent.cappedFileName, fileType: mime, previewImage: preview
-            )
         }
     }
 }

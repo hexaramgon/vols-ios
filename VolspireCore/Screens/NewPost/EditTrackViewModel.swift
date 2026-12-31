@@ -3,7 +3,7 @@
 //  Volspire
 //
 //  Track metadata edit — the web's separate track-edit page, not the
-//  create-track form: title, description, genre, visibility, tags, cover.
+//  create-track form: title, description, visibility, tags, cover.
 //  Credits/tiers/the audio file itself aren't editable (`update_track` has no
 //  params for them — those live in `create_track_v2`-only tables).
 //
@@ -19,7 +19,6 @@ final class EditTrackViewModel {
 
     var title: String
     var description: String
-    var genre: String
     var tags: [String]
     var visibility: String
 
@@ -43,23 +42,23 @@ final class EditTrackViewModel {
 
     /// The editable fields as loaded — Save stays off until something differs.
     private struct Snapshot: Equatable {
-        let title: String, description: String, genre: String, tags: Set<String>, visibility: String
+        let title: String, description: String, tags: Set<String>, visibility: String
     }
     private var original: Snapshot?
     private var current: Snapshot {
         Snapshot(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                  description: description.trimmingCharacters(in: .whitespacesAndNewlines),
-                 genre: genre, tags: Set(tags), visibility: visibility)
+                 tags: Set(tags), visibility: visibility)
     }
     var hasChanges: Bool { coverData != nil || current != original }
 
     var canSave: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !genre.isEmpty && hasChanges
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasChanges
     }
 
     var validationHint: String? {
-        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || genre.isEmpty
-            ? "Add a title and genre to save" : nil
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Add a title to save" : nil
     }
 
     init(editing track: ApiTrackDetail, supabaseService: SupabaseService, storageService: StorageService, userId: String) {
@@ -68,7 +67,6 @@ final class EditTrackViewModel {
         trackId = track.trackId
         title = track.title
         description = track.description ?? ""
-        genre = track.genre ?? ""
         tags = track.metadata?.tags ?? []
         originalTags = Set(track.metadata?.tags ?? [])
         visibility = track.visibility ?? "public"
@@ -89,7 +87,6 @@ final class EditTrackViewModel {
                 trackId: trackId,
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                 description: trimmedDescription.isEmpty ? nil : trimmedDescription,
-                genre: genre,
                 visibility: visibility,
                 tags: Set(tags) == originalTags ? nil : tags,
                 coverData: coverData,

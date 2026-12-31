@@ -2,10 +2,12 @@
 //  MessagesScreen.swift
 //  Volspire
 //
-//  Conversation inbox — the Messages tab. The shared tab-root header
-//  ("Messages" + the notifications bell) with an always-visible search field
-//  under it, then flat category folders, threads and the Archived section.
-//  Category folders push a `MessageCategoryScreen` through the Router.
+//  Conversation inbox. Collab-first it's the Messages tab (`isTabRoot`):
+//  the tab-root header with search (notifications live on Explore only). Otherwise it's
+//  pushed (back chevron + title). Then flat category folders, threads and
+//  the Archived section. Category folders push a `MessageCategoryScreen`
+//  through the Router; each chat opens its shared Workspace folders from
+//  its header (ChatFoldersSheet).
 //
 
 import DesignSystem
@@ -25,8 +27,15 @@ struct MessagesScreen: View {
     /// folder-search pattern).
     @State private var showSearch = false
     @State private var archivedOpen = false
-    /// This page instance's list entrance (see `staggeredAppear`).
-    @State private var entranceKey = "messages-\(UUID().uuidString)"
+    /// The Messages tab's root (no back button), rather than a pushed page.
+    var isTabRoot = false
+    /// The inbox assembles itself on first load — folder rows, then each
+    /// thread, settling in with the signup's blur-fade (`blurArrive`). Not
+    /// after the skeleton has shown: the list just replaces it (a skeleton
+    /// fading under a blur-in reads as a smeary double image).
+    @State private var listArrived = false
+    @State private var skeletonShown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var bottomInset: CGFloat { playerController.contentBottomInset }
 
@@ -44,7 +53,7 @@ struct MessagesScreen: View {
                     }
                     .padding(.horizontal, ViewConst.screenPaddings)
                     .padding(.bottom, 12)
-                    .transition(.opacity)
+                    .transition(.blurFade(y: -10))
                 }
                 content
                     .animation(.easeOut(duration: 0.25), value: inboxStore.loadState)
@@ -55,14 +64,17 @@ struct MessagesScreen: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await inboxStore.refreshConversations() }
-        // Pushed from Explore's header — back chevron + title, search far right.
-        .appNavBar(title: "Messages", onBack: { dismiss() }) {
-            if !inboxStore.conversations.isEmpty {
-                HeaderIconButton(icon: .search) {
-                    withAnimation(.smooth(duration: 0.22)) { showSearch = true }
-                    searchFocused = true
-                }
-                .accessibilityLabel("Search messages")
+        .modifier(MessagesHeader(isTabRoot: isTabRoot, onBack: { dismiss() }) { headerActions })
+        // The page colour every other tab sits on (without it the inbox
+        // showed the system's plain white / black).
+        .background(Color.vBase.ignoresSafeArea())
+        .onChange(of: router.rootResetTick) { _, _ in
+            // Tab re-tap at the root: close the search.
+            guard showSearch else { return }
+            searchFocused = false
+            withAnimation(.smooth(duration: 0.22)) {
+                showSearch = false
+                viewModel.searchText = ""
             }
         }
         .task {
@@ -71,6 +83,17 @@ struct MessagesScreen: View {
         }
         // Foregrounding + pushes arriving in-app refresh the list in
         // InboxStore itself (appBecameActive / .pushReceived).
+    }
+
+    @ViewBuilder
+    private var headerActions: some View {
+        // Always there: gated on having conversations, it popped in a beat
+        // after the header as the inbox finished loading.
+        HeaderIconButton(icon: .search) {
+            withAnimation(.smooth(duration: 0.22)) { showSearch = true }
+            searchFocused = true
+        }
+        .accessibilityLabel("Search messages")
     }
 
     // MARK: - Content
@@ -90,7 +113,7 @@ struct MessagesScreen: View {
     @ViewBuilder
     private var content: some View {
         if isInitialLoading {
-            MessagesSkeleton()
+            MessagesSkeleton(visible: $skeletonShown)
         } else if isLoadError && inboxStore.conversations.isEmpty {
             LoadErrorView { Task { await inboxStore.refreshConversations() } }
                 .frame(maxWidth: .infinity, minHeight: UIScreen.size.height * 0.6)
@@ -110,6 +133,11 @@ struct MessagesScreen: View {
                     mainInbox
                 }
             }
+            .environment(\.blurArrived, listArrived || skeletonShown || reduceMotion)
+            .onAppear { listArrived = true }
+            // A thread jumping to the top (new message) glides there; a new
+            // one blurs in from above.
+            .animation(.smooth(duration: 0.4), value: viewModel.directConvos.map(\.id))
             .padding(.bottom, bottomInset)
         }
     }
@@ -119,14 +147,20 @@ struct MessagesScreen: View {
     @ViewBuilder
     private var mainInbox: some View {
         categoryRow(.bell, .requests, viewModel.pendingRequests)
+            .blurArrive(0, pace: .quick)
         // Orders / Inquiries only render when such threads exist (legacy
         // marketplace conversations) — never hide someone's messages.
         categoryRow(.shoppingCart, .orders, viewModel.orders)
+            .blurArrive(1, pace: .quick)
         categoryRow(.briefcase, .inquiries, viewModel.inquiries)
+            .blurArrive(1, pace: .quick)
         categoryRow(.megaphone, .listings, viewModel.listings)
+            .blurArrive(2, pace: .quick)
         ForEach(Array(viewModel.directConvos.enumerated()), id: \.element.id) { index, item in
             ConversationRow(item: item)
-                .staggeredAppear(index, in: entranceKey)
+                // Capped, so a long inbox doesn't trail in for seconds.
+                .blurArrive(min(3 + index, 10), y: 12, pace: .quick)
+                .transition(.blurFade(y: -12))
         }
         archivedSection
         InboxPageFooter()
@@ -153,6 +187,8 @@ struct MessagesScreen: View {
                         .overlay(alignment: .topTrailing) {
                             if unread > 0 {
                                 Text(unread > 9 ? "9+" : "\(unread)")
+                                    .contentTransition(.numericText(value: Double(unread)))
+                                    .animation(.snappy, value: unread)
                                     .font(.appMicroBold)
                                     .foregroundStyle(Color.vOnColor)
                                     .monospacedDigit()
@@ -182,7 +218,7 @@ struct MessagesScreen: View {
                 .padding(.vertical, 12)
                 .contentShape(.rect)
             }
-            .buttonStyle(RowHighlightButtonStyle(cornerRadius: 0))
+            .buttonStyle(RowHighlightButtonStyle(cornerRadius: 0, presses: true))
         }
     }
 
@@ -205,7 +241,7 @@ struct MessagesScreen: View {
     private var archivedSection: some View {
         if !viewModel.archivedConvos.isEmpty {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { archivedOpen.toggle() }
+                withAnimation(.smooth(duration: 0.35)) { archivedOpen.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     LucideIcon(.chevronRight, .sm)
@@ -227,6 +263,7 @@ struct MessagesScreen: View {
             if archivedOpen {
                 ForEach(viewModel.archivedConvos) { item in
                     ConversationRow(item: item)
+                        .transition(.blurFade(y: -8))
                 }
             }
         }
@@ -378,6 +415,8 @@ private struct TypingBubble: View {
 
 struct RowHighlightButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 14
+    /// Also sinks a touch while pressed (the onboarding buttons' CardPress).
+    var presses = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -385,6 +424,7 @@ struct RowHighlightButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: cornerRadius)
                     .fill(Color.ink(configuration.isPressed ? 0.06 : 0))
             )
+            .scaleEffect(presses && configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
@@ -393,8 +433,9 @@ struct RowHighlightButtonStyle: ButtonStyle {
 
 private struct MessagesSkeleton: View {
     /// Stays invisible for a beat so fast loads swap straight to content —
-    /// a skeleton that flashes for 100ms reads as a glitch.
-    @State private var visible = false
+    /// a skeleton that flashes for 100ms reads as a glitch. Lifted: the
+    /// inbox skips its entrance once the skeleton has shown.
+    @Binding var visible: Bool
 
     var body: some View {
         SkeletonRows(
@@ -423,4 +464,23 @@ private struct MessagesSkeleton: View {
         .environment(playerController)
         .environment(dependencies.inboxStore)
         .environment(ConversationState())
+}
+
+/// Tab root: the shared `ScreenHeader` (as Workspace / Library had).
+/// Pushed: back chevron + title, actions far right.
+private struct MessagesHeader<Actions: View>: ViewModifier {
+    let isTabRoot: Bool
+    let onBack: () -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    func body(content: Content) -> some View {
+        if isTabRoot {
+            content
+                // The Explore / Collab Board header.
+                .screenHeader("Messages", subtitle: "Your conversations and collabs") { actions() }
+                .navigationBarHidden(true)
+        } else {
+            content.appNavBar(title: "Messages", onBack: onBack) { actions() }
+        }
+    }
 }

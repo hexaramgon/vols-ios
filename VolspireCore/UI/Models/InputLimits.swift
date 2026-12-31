@@ -27,7 +27,6 @@ enum InputLimits {
     // Tracks
     static let trackTitle = 100
     static let trackDescription = 500
-    static let genre = 50
     static let creditRole = 50
     static let licenseTerms = 2000
 

@@ -49,12 +49,32 @@ final class PlayerStageModel {
     /// The player is expanding: start with the controls showing. Reset here,
     /// not on collapse — un-minimizing mid-dismiss moved the stage while the
     /// card slid away.
-    func playerWillExpand() {
+    /// `fullScreen`: open straight into full-screen mode (the swipe-only
+    /// player, FeatureFlags.swipeOnlyPlayer).
+    func playerWillExpand(fullScreen: Bool = false) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            controlsMinimized = false
+            controlsMinimized = fullScreen
             restoreAfterComments = false
+        }
+    }
+
+    /// Swipe-only player: full-screen mode follows what's playing — on for a
+    /// track, off for a workspace file (its own player). With comments up,
+    /// it's where closing them returns to. No animation: it changes with the
+    /// track, not with a tap.
+    func setSwipeOnly(_ on: Bool, commentsOpen: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if commentsOpen {
+                controlsMinimized = false
+                restoreAfterComments = on
+            } else {
+                controlsMinimized = on
+                restoreAfterComments = false
+            }
         }
     }
 

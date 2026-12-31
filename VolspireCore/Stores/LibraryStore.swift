@@ -512,7 +512,10 @@ final class LibraryStore {
 
     /// True once `get_user_releases` has answered for this profile (gates the
     /// rail's skeleton → content / hidden-when-empty).
-    func releasesLoaded(for userId: String) -> Bool { releasesLoadedUsers.contains(key(userId)) }
+    /// With the feature off that's always: nothing to wait for, none to show.
+    func releasesLoaded(for userId: String) -> Bool {
+        !FeatureFlags.releases || releasesLoadedUsers.contains(key(userId))
+    }
 
     /// The signed-in user's releases (pickers, the upload flow).
     var myReleases: [ApiRelease] { auth.currentUserId.map { releases(for: $0) } ?? [] }
@@ -527,6 +530,7 @@ final class LibraryStore {
     /// newest fetch writes. A failure keeps what's shown (skeleton until a
     /// first answer, per the defensive-empty-state rule); the next load retries.
     func loadReleases(userId: String, fresh: Bool = false) async {
+        guard FeatureFlags.releases else { return }
         let k = key(userId)
         if !fresh, let task = releaseTasks[k] { return await task.value }
         let token = UUID()

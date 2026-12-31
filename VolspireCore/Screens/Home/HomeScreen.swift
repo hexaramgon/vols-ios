@@ -14,6 +14,10 @@
 //  Tabs switch instantly (no crossfade) and each keeps its own scroll
 //  position; re-tapping the active tab scrolls it to the top.
 //
+//  Collab-first (`FeatureFlags.collabFirst`): the Board tab — only the
+//  Listings column shows, under a "Collab Board · New York City" brand row
+//  (no underline tabs); Messages moved to its own tab.
+//
 
 import DesignSystem
 import Kingfisher
@@ -35,13 +39,39 @@ enum ExploreTab: String, CaseIterable, Hashable {
     }
 
     /// Marketplace shows with monetization on, its DEBUG design preview, or
-    /// the free-packs slice (`FeatureFlags.marketplaceTab`).
+    /// the free-packs slice (`FeatureFlags.marketplaceTab`). Collab-first:
+    /// the board (Listings) alone.
     static var visible: [ExploreTab] {
-        allCases.filter { $0 != .marketplace || FeatureFlags.marketplaceTab }
+        if FeatureFlags.collabFirst { return [.listings] }
+        return allCases.filter { $0 != .marketplace || FeatureFlags.marketplaceTab }
     }
+
+    /// The tab the screen opens on (and a tab-bar re-tap returns to).
+    static var landing: ExploreTab { FeatureFlags.collabFirst ? .listings : .collab }
+}
+
+/// Which screen a HomeScreen is (collab-first): the Board tab (the collab
+/// board) or the Explore tab (Popular Today + Spotlight). Legacy: `.board`
+/// is the old Explore with all its tabs.
+enum HomeMode: Hashable {
+    case board, explore
+
+    /// Its tabs (one each, collab-first — so no tab row).
+    var tabs: [ExploreTab] { self == .explore ? [.collab] : ExploreTab.visible }
+    /// The tab it opens on (and a tab-bar re-tap returns to).
+    var landing: ExploreTab { self == .explore ? .collab : ExploreTab.landing }
 }
 
 struct HomeScreen: View {
+    /// Board or Explore (collab-first) — see HomeMode.
+    let mode: HomeMode
+
+    init(mode: HomeMode = .board) {
+        self.mode = mode
+        _selectedTab = State(initialValue: mode.landing)
+        _visitedTabs = State(initialValue: [mode.landing])
+    }
+
     @Environment(Router.self) var router
     @Environment(Dependencies.self) var dependencies
     @Environment(PlayerController.self) var playerController
@@ -58,10 +88,16 @@ struct HomeScreen: View {
     /// re-render the header.
     @State private var headerState = ExploreHeaderState()
     @State var viewModel = HomeScreenViewModel()
+    /// Just signed in (AppView): the board assembles itself once its first
+    /// listings land — the title, the filter row, then the cards, with the
+    /// signup's blur-fade. Launching already signed in skips it.
+    @Environment(\.freshSignIn) var freshSignIn
+    @Environment(\.isActiveRootTab) var isActiveRootTab
+    @State var boardArrived = false
 
-    @State var selectedTab: ExploreTab = .collab
+    @State var selectedTab: ExploreTab
     /// Tabs opened this session — kept mounted so each keeps its scroll.
-    @State var visitedTabs: Set<ExploreTab> = [.collab]
+    @State var visitedTabs: Set<ExploreTab>
     /// Bumped to scroll a tab back to its top (re-tap / Home tab re-tap).
     @State var scrollTopTicks: [ExploreTab: Int] = [:]
     /// Measured height of the floating header band so content can clear it.
@@ -76,6 +112,9 @@ struct HomeScreen: View {
     // Listings tab
     /// Listings tab category filter — any number; empty = all.
     @State var listingFilter: Set<String> = []
+    /// Collab-first Board: searching the collab listings (the header's search).
+    @State var boardSearchOpen = false
+    @State var boardQuery = ""
 
     // Marketplace tab
     @State var market = MarketplaceModel()
@@ -94,7 +133,7 @@ struct HomeScreen: View {
     var body: some View {
         ZStack(alignment: .top) {
             ZStack {
-                ForEach(ExploreTab.visible.filter { visitedTabs.contains($0) }, id: \.self) { tab in
+                ForEach(mode.tabs.filter { visitedTabs.contains($0) }, id: \.self) { tab in
                     tabRoot(tab)
                         .opacity(selectedTab == tab ? 1 : 0)
                         .allowsHitTesting(selectedTab == tab)
@@ -105,34 +144,59 @@ struct HomeScreen: View {
             // Swipe left / right across the content to change tab (same
             // crossfade as tapping one — no slide, see hit-testing rules).
             .tabSwipe { forward in
-                let tabs = ExploreTab.visible
+                let tabs = mode.tabs
                 guard let i = tabs.firstIndex(of: selectedTab),
                       tabs.indices.contains(forward ? i + 1 : i - 1) else { return }
                 selectTab(tabs[forward ? i + 1 : i - 1])
             }
             ExploreHeaderBand(
                 selectedTab: selectedTab,
+                mode: mode,
                 headerHeight: $headerHeight,
                 state: headerState,
                 onSelect: selectTab
             ) {
+                // Collab-first Board: "+" goes straight to posting a collab
+                // listing (no options sheet).
+                if FeatureFlags.collabFirst && mode == .board {
+                    HeaderIconButton(icon: .plus) {
+                        NotificationCenter.default.post(name: .openNewPost, object: "listing")
+                    }
+                    .accessibilityLabel("Post a collab listing")
+                }
                 // Messages, Notifications, Search — far right, above the tabs
                 // (moved here from Workspace's and Library's headers).
                 // Two bubbles = conversations (the single bubble is Comments).
-                HeaderIconButton(icon: .messagesSquare, showDot: inboxStore.unreadMessages > 0) {
-                    router.navigateToMessages()
+                // Collab-first, Messages is a tab of its own.
+                if !FeatureFlags.collabFirst {
+                    HeaderIconButton(icon: .messagesSquare, showDot: inboxStore.unreadMessages > 0) {
+                        router.navigateToMessages()
+                    }
+                    .accessibilityLabel("Messages")
                 }
-                .accessibilityLabel("Messages")
-                HeaderIconButton(icon: .bell, showDot: inboxStore.unreadNotifications > 0) {
-                    router.navigateToNotifications()
+                // Collab-first: the bell lives on Explore, next to search.
+                if !FeatureFlags.collabFirst || mode == .explore {
+                    HeaderIconButton(icon: .bell, showDot: inboxStore.unreadNotifications > 0) {
+                        router.navigateToNotifications()
+                    }
+                    .accessibilityLabel("Notifications")
                 }
-                .accessibilityLabel("Notifications")
-                HeaderIconButton(icon: .search) {
-                    withAnimation(.easeOut(duration: 0.18)) { showSearch = true }
+                if FeatureFlags.collabFirst && mode == .board {
+                    // The Board's search searches the collab listings.
+                    HeaderIconButton(icon: .search) {
+                        withAnimation(.smooth(duration: 0.22)) { boardSearchOpen = true }
+                    }
+                    .accessibilityLabel("Search collab listings")
+                } else {
+                    HeaderIconButton(icon: .search) {
+                        withAnimation(.easeOut(duration: 0.18)) { showSearch = true }
+                    }
+                    .accessibilityLabel("Search")
                 }
-                .accessibilityLabel("Search")
             }
         }
+        // The fresh-sign-in entrance is the Board's alone.
+        .environment(\.blurArrived, mode == .explore || !freshSignIn || boardArrived)
         .refreshChip(viewModel.isPullRefreshing, topInset: headerHeight + 10)
         .overlay {
             if showSearch {
@@ -153,11 +217,14 @@ struct HomeScreen: View {
         // Tapping the Home tab button while on Home: back to the top of the
         // current tab.
         .onChange(of: router.rootResetTick) { _, _ in
-            // Re-tapping Explore: search closed, back to the Collab tab
+            // Re-tapping Explore: search closed, back to the landing tab
             // (from any other tab) and to its top.
             if showSearch { withAnimation(.easeOut(duration: 0.2)) { showSearch = false } }
-            if selectedTab != .collab { selectTab(.collab) }
-            scrollTopTicks[.collab, default: 0] += 1
+            if boardSearchOpen {
+                withAnimation(.smooth(duration: 0.22)) { boardSearchOpen = false; boardQuery = "" }
+            }
+            if selectedTab != mode.landing { selectTab(mode.landing) }
+            scrollTopTicks[mode.landing, default: 0] += 1
             headerState.unfold()
         }
         // Each tab keeps its own scroll; the brand row shows on arrival.
@@ -205,14 +272,18 @@ struct HomeScreen: View {
     @ViewBuilder
     private func tabRoot(_ tab: ExploreTab) -> some View {
         switch tab {
-        // Each tab's first-visit modal fires while that tab is showing.
-        // Collab and My Network have no first-visit modal (Hector, 2026-10-31).
-        case .collab: collabTab
-        case .listings:
-            listingsTab.introModal(.listings, active: selectedTab == .listings, ready: listingsStore.listingsLoaded)
+        // No section tip cards (retired 2026-12-18): Explore runs the
+        // walkthrough (TourCenter) the first time it's open and loaded.
+        case .collab:
+            collabTab.task(id: mode == .explore && feedStore.spotlightLoaded && isActiveRootTab) {
+                guard mode == .explore, feedStore.spotlightLoaded, isActiveRootTab else { return }
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled else { return }
+                TourCenter.shared.startIfNeeded()
+            }
+        case .listings: listingsTab
         case .network: networkTab
-        case .marketplace:
-            marketplaceTab.introModal(.marketplace, active: selectedTab == .marketplace, ready: market.loaded)
+        case .marketplace: marketplaceTab
         }
     }
 
@@ -336,6 +407,7 @@ private struct ExploreTabScroll<Content: View>: View {
 
 struct ExploreHeaderBand<Actions: View>: View {
     let selectedTab: ExploreTab
+    var mode: HomeMode = .board
     @Binding var headerHeight: CGFloat
     let state: ExploreHeaderState
     let onSelect: (ExploreTab) -> Void
@@ -350,9 +422,9 @@ struct ExploreHeaderBand<Actions: View>: View {
             // up under the status bar with the scroll (the whole band moves),
             // fading as it goes so it never sits over the clock.
             HStack(spacing: 2) {
-                VolspireWordmark(height: 22)
-                    .foregroundStyle(Color.vText)
+                brand
                     .padding(.leading, 9)
+                    .blurArrive(0, pace: .quick)
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) { actions() }
@@ -363,14 +435,17 @@ struct ExploreHeaderBand<Actions: View>: View {
             .padding(.horizontal, ViewConst.screenPaddings - 9)
             .opacity(1 - Double(state.hidden / max(state.rowHeight, 1)))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.rowHeight = $0 }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(ExploreTab.visible, id: \.self) { tab in
-                        tabButton(tab)
+            // One tab (collab-first's board) needs no tab row.
+            if mode.tabs.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(mode.tabs, id: \.self) { tab in
+                            tabButton(tab)
+                        }
                     }
                 }
+                .padding(.horizontal, 4)
             }
-            .padding(.horizontal, 4)
         }
         .background {
             // iOS 26 soft scroll-edge blur (runs a little below the band
@@ -382,6 +457,42 @@ struct ExploreHeaderBand<Actions: View>: View {
         // Slide the whole band (its blur runs to the screen top, so the status
         // bar stays covered); the content keeps clearing the full header.
         .offset(y: -state.hidden)
+    }
+
+    /// Collab-first: the board's title over its city. Otherwise the wordmark.
+    @ViewBuilder
+    private var brand: some View {
+        if FeatureFlags.collabFirst && mode == .explore {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Explore")
+                    .font(.appTitle3Bold)
+                    .foregroundStyle(Color.vText)
+                Text("Collaborators in your community")
+                    .font(.appCaptionMedium)
+                    .foregroundStyle(Color.vText3)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        } else if FeatureFlags.collabFirst {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Collab Board")
+                    .font(.appTitle3Bold)
+                    .foregroundStyle(Color.vText)
+                HStack(spacing: 4) {
+                    LucideIcon(.mapPin, .xs)
+                    Text("New York City")
+                }
+                .font(.appCaptionMedium)
+                .foregroundStyle(Color.vText3)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            VolspireWordmark(height: 22)
+                .foregroundStyle(Color.vText)
+        }
     }
 
     private func tabButton(_ tab: ExploreTab) -> some View {
@@ -430,11 +541,7 @@ extension HomeScreen {
 
     /// Start the track (queueing its list), or toggle if it's already loaded.
     func handleTap(_ track: HomeTrack, in queue: [HomeTrack]) {
-        if isActive(track) {
-            playerController.onPlayPause()
-        } else {
-            Task { await viewModel.playTrack(track, in: queue) }
-        }
+        playback.toggle(track, queue)
     }
 
     /// Card tap: plays (or resumes) but never pauses.

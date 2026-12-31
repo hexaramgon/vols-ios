@@ -27,10 +27,6 @@ struct PlayerAboutModal: View {
     /// strip; artist / credits / counts come from the loaded metadata).
     private var detail: ApiTrackDetail? { controller.trackDetail }
     private var credits: [ApiTrackCredit] { detail?.credits ?? [] }
-    private var genre: String? {
-        guard let g = detail?.genre?.trimmingCharacters(in: .whitespaces), !g.isEmpty else { return nil }
-        return g
-    }
 
     /// "1.2K plays · 3:41 · 2d" — each part drops out when it has nothing to say.
     private var metaLine: String {
@@ -143,17 +139,8 @@ struct PlayerAboutModal: View {
                         .padding(.top, 4)
                     }
 
-                    if genre != nil || !tags.isEmpty {
-                        // The genre chip first (brighter, no #), then the tags.
+                    if !tags.isEmpty {
                         ChipFlowLayout(spacing: 6, lineSpacing: 6) {
-                            if let genre {
-                                Text(genre)
-                                    .font(.appCaptionMedium)
-                                    .foregroundStyle(Color.vText)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Color.ink(0.10), in: Capsule())
-                            }
                             ForEach(tags, id: \.self) { tag in
                                 Text("#\(tag)")
                                     .font(.appCaption)

@@ -77,6 +77,12 @@ struct RoutedView: View {
             AnalyticsScreen()
         case .network:
             NetworkScreen()
+        case let .meetup(meetupId):
+            MeetupDetailScreen(meetupId: meetupId)
+        case let .meetupAttendees(meetupId, title):
+            MeetupAttendeesScreen(meetupId: meetupId, title: title)
+        case let .editProfile(focusLocation):
+            SettingsProfileScreen(title: "Edit profile", focusesLocation: focusLocation)
         case let .release(releaseId, title, preview):
             ReleaseDetailScreen(releaseId: releaseId, title: title, preview: preview)
         }

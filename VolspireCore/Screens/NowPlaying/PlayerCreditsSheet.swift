@@ -101,18 +101,26 @@ struct PlayerCreditsFacepile: View {
 
     /// The artist first, then the track's credited collaborators with their roles.
     /// Empty while the detail is in flight.
-    private var creditPeople: [NowPlayingInfoStrip.CreditPerson] {
-        guard detailLoaded else { return [] }
+    private var creditPeople: [NowPlayingInfoStrip.CreditPerson] { controller.creditPeople }
+}
+
+extension PlayerController {
+    /// The playing track's people for the credits sheet: the artist first,
+    /// then the credited collaborators with their roles. Empty while the
+    /// track's detail is in flight (or belongs to another track).
+    var creditPeople: [NowPlayingInfoStrip.CreditPerson] {
+        guard let loaded = trackDetail?.trackId, let current = state.currentMediaID?.value,
+              loaded.caseInsensitiveCompare(current) == .orderedSame else { return [] }
         var people: [NowPlayingInfoStrip.CreditPerson] = []
-        if let artist = controller.trackDetail?.artist, let name = artist.username {
+        if let artist = trackDetail?.artist, let name = artist.username {
             people.append(.init(
                 id: "artist-\(artist.userId)", username: name, userId: artist.userId,
                 avatarUrl: artist.profileImageUrl, role: "Artist"
             ))
-        } else if let name = controller.nowPlayingMeta?.artist, !name.isEmpty {
+        } else if let name = nowPlayingMeta?.artist, !name.isEmpty {
             people.append(.init(id: "artist-\(name)", username: name, userId: nil, avatarUrl: nil, role: "Artist"))
         }
-        for credit in controller.trackDetail?.credits ?? [] {
+        for credit in trackDetail?.credits ?? [] {
             if let name = credit.username {
                 let role = credit.role?.trimmingCharacters(in: .whitespaces) ?? ""
                 people.append(.init(

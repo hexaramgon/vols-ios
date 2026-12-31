@@ -15,8 +15,7 @@ public extension DefaultMediaState {
                 meta: MediaMeta(
                     artwork: nil,
                     title: "Sample Track 1",
-                    artist: "Artist 1",
-                    genre: "Pop"
+                    artist: "Artist 1"
                 )
             ),
             Media(
@@ -24,8 +23,7 @@ public extension DefaultMediaState {
                 meta: MediaMeta(
                     artwork: nil,
                     title: "Sample Track 2",
-                    artist: "Artist 2",
-                    genre: "Rock"
+                    artist: "Artist 2"
                 )
             ),
         ]

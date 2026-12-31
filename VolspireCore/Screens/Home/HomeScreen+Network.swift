@@ -270,15 +270,21 @@ private struct ReleaseMenu: View {
     private var actions: [TrackOptionsSheet.Action] {
         let saved = library.isSaved(track.id)
         var list: [TrackOptionsSheet.Action] = [
-            .init(icon: saved ? .bookmarkFill : .bookmark, title: saved ? "Saved" : "Save", dismissesSheet: false) {
-                _ = await library.toggleSave(trackId: track.id)
-            },
             .init(icon: .messageCircle, title: "Comments") { openComments() },
-            .init(icon: .listPlus, title: "Add to playlist") { showAddToPlaylist = true },
             .init(icon: .share2, title: "Share") {
                 ShareActions.shareTrack(title: track.title, trackId: track.id)
             },
         ]
+        // Hidden behind FeatureFlags.playlists.
+        if FeatureFlags.playlists {
+            list.insert(.init(icon: .listPlus, title: "Add to playlist") { showAddToPlaylist = true }, at: 1)
+        }
+        // Hidden behind FeatureFlags.saving.
+        if FeatureFlags.saving {
+            list.insert(.init(icon: saved ? .bookmarkFill : .bookmark, title: saved ? "Saved" : "Save", dismissesSheet: false) {
+                _ = await library.toggleSave(trackId: track.id)
+            }, at: 0)
+        }
         if track.artistId != nil {
             list.append(.init(icon: .user, title: "Go to @\(track.artist)") { onProfile(track) })
         }

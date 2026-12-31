@@ -265,9 +265,36 @@ struct CommentsSwipeHintHost: ViewModifier {
     let settlePanels: (_ open: Bool) -> Void
 
     @State private var show = false
+    @State private var tour = TourCenter.shared
 
     func body(content: Content) -> some View {
         content
+            // The walkthrough's second step: the bubble lit, the rest softly
+            // blurred (TourVeil, step 1's look). A swipe left anywhere drives
+            // the panels; a tap on the bubble opens the comments.
+            .overlay {
+                if tour.step == .swipeComments, eligible, let lit = tour.anchors[.comments] {
+                    // The player on its own for a beat first (TourReveal).
+                    TourReveal(key: "swipeComments") {
+                    TourVeil(lit: lit, title: "Swipe left for comments",
+                             message: "Or tap the bubble. Swipe right to come back.", textAbove: true,
+                             blur: 0.5, wash: 0.85)
+                        // The player is always dark; the veil matches it.
+                        .environment(\.colorScheme, .dark)
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { dragPanels(min(0, $0.translation.width)) }
+                                .onEnded { value in
+                                    let open = value.predictedEndTranslation.width < -UIScreen.size.width * 0.2
+                                    // Opening flips the panel → TourCenter.commentsOpened.
+                                    settlePanels(open)
+                                }
+                        )
+                    }
+                        .transition(.opacity)
+                }
+            }
+            .animation(.smooth(duration: 0.35), value: tour.step == .swipeComments && eligible)
             .overlay {
                 if show {
                     CommentsSwipeHintOverlay(onDrag: dragPanels) { projected in

@@ -480,10 +480,17 @@ final class PlayerController {
         player?.setShuffle(!isShuffleOn)
     }
 
-    /// Sign-out teardown for the controller's own per-user state — the player
-    /// itself is cleared by `MediaPlayer.reset()`, whose publishers then reset
-    /// the mirrored display/progress/state here.
+    /// Sign-out teardown: what was playing, plus the user's own settings.
     func resetForSignOut() {
+        clearPlayback()
+        persistAudioEdits = false
+        applyEqualizer(.flat)
+    }
+
+    /// Drops everything tied to what was playing — the player itself is
+    /// cleared by `MediaPlayer.reset()`, whose publishers then reset the
+    /// mirrored display/progress/state here. The user's equalizer stays.
+    func clearPlayback() {
         trackDetail = nil
         lastFetchedTrackId = nil
         fileIdByMediaId = [:]
@@ -491,9 +498,7 @@ final class PlayerController {
         linkRetriedMediaIDs = []
         currentFileId = nil
         repeatMode = .off
-        persistAudioEdits = false
         audioEffects = .default
-        applyEqualizer(.flat)
         showVisualizer = false
         showingQueue = false
         pendingProfileNavigation = nil
@@ -577,7 +582,7 @@ private extension PlayerController {
             }
             await mediaState?.addTrack(Media(id: id, meta: MediaMeta(
                 artwork: meta.artwork, title: meta.title, subtitle: meta.subtitle,
-                description: meta.description, artist: meta.artist, artistId: meta.artistId, genre: meta.genre,
+                description: meta.description, artist: meta.artist, artistId: meta.artistId,
                 audioURL: freshURL, duration: meta.duration, timestamp: meta.timestamp
             )))
             player?.skip(to: id)

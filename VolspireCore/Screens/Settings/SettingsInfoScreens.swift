@@ -274,13 +274,18 @@ enum HelpContent {
     /// Marketplace & Payouts entries are hidden while monetization is off
     /// (FeatureFlags.marketplace), matching the gated marketplace UI.
     static let faqs: [FAQ] = allFaqs.filter {
-        FeatureFlags.marketplace || $0.category != "Marketplace & Payouts"
+        (FeatureFlags.marketplace || $0.category != "Marketplace & Payouts")
+            && (FeatureFlags.releases || $0.question != releasesQuestion)
+            && (FeatureFlags.marketplaceTab || $0.question != packsQuestion)
     }
+
+    private static let releasesQuestion = "How do releases work?"
+    private static let packsQuestion = "How do sample packs work?"
 
     private static let allFaqs: [FAQ] = [
         FAQ(
             question: "How do I upload my first track?",
-            answer: "Tap the “+” button and choose “Track”. Pick a video straight from your camera roll (Library), or an audio or video file from Files. Videos can be trimmed, or uploaded as audio only. Then add a cover, title, genre and visibility, credit any collaborators, and publish. To change details later, tap “…” on the track in your profile and choose Edit Track.",
+            answer: "Tap the “+” button and choose “Track”. Pick a video straight from your camera roll (Library), or an audio or video file from Files. Videos can be trimmed, or uploaded as audio only. Then add a cover, title and visibility, credit any collaborators, and publish. To change details later, tap “…” on the track in your profile and choose Edit Track.",
             category: "Uploads & Tracks"
         ),
         FAQ(
@@ -304,7 +309,7 @@ enum HelpContent {
             category: "Uploads & Tracks"
         ),
         FAQ(
-            question: "How do releases work?",
+            question: releasesQuestion,
             answer: "A release groups several of your tracks into one project, like an EP or album. Tap “+” and choose “Release”, give it a title and cover, add tracks from your uploads, and drag them into order. Releases show on your profile, and a track can be part of more than one release.",
             category: "Uploads & Tracks"
         ),
@@ -339,14 +344,14 @@ enum HelpContent {
             category: "Workspace & Collaboration"
         ),
         FAQ(
-            question: "How do sample packs work?",
+            question: packsQuestion,
             answer: "Tap “+” and choose “Pack” to share samples, loops or presets — pick several files at once and they’re zipped for you. Anyone can download a free pack from its page or link it into a Workspace folder. You can leave a review 3 days after downloading a pack, once you’ve had time to use it.",
             category: "Sample Packs"
         ),
         FAQ(
             question: "Where can I see how my music is doing?",
-            answer: "Open your profile and tap “Artist Dashboard” to see plays, listeners, average listen time and where people found each track. Your packs and listings have their own “Pack Analytics” and “Listing Analytics” cards on their pages.",
-            category: "Sample Packs"
+            answer: "Open your profile and tap “Artist Dashboard” to see plays, listeners, average listen time and where people found each track. Your listings have their own “Listing Analytics” card on their pages.",
+            category: "Uploads & Tracks"
         ),
         FAQ(
             question: "I forgot my password — how do I reset it?",
@@ -355,12 +360,12 @@ enum HelpContent {
         ),
         FAQ(
             question: "How do I switch between light and dark mode?",
-            answer: "Go to Settings → About → Theme and pick System, Light or Dark. System follows your device setting.",
+            answer: "Go to Settings → App Preferences → Theme and pick System, Light or Dark. System follows your device setting.",
             category: "Account & Login"
         ),
         FAQ(
             question: "How do I delete my account?",
-            answer: "Go to Settings → Security → Delete account. You’ll confirm with your password, or by typing DELETE if you signed in with Apple or Google. Your personal account information is permanently removed or anonymized. Some content, like messages or shared work, may stay so it keeps working for other people; email privacy@volspire.com and we’ll remove your uploads too.",
+            answer: "Go to Settings → General → Delete account. You’ll confirm with your password, or by typing DELETE if you signed in with Apple or Google. Your personal account information is permanently removed or anonymized. Some content, like messages or shared work, may stay so it keeps working for other people; email privacy@volspire.com and we’ll remove your uploads too.",
             category: "Account & Login"
         ),
         FAQ(

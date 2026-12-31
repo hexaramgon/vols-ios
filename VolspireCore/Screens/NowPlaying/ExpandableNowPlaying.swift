@@ -40,12 +40,30 @@ struct ExpandableNowPlaying: View {
     @State private var showSwipeHint = false
     /// When the current track began playing — the hint lands 1.2s after it.
     @State private var playbackStartedAt: Date?
+    /// The swipe-only player's tap feedback: the play / pause glyph that pops
+    /// in the middle (PlayPauseFlash). A new event per tap.
+    @State private var playPauseFlash: PlayPauseFlash.Event?
+    /// The track's "…" options, opened by holding anywhere on the open player.
+    @State private var showTrackOptions = false
 
     /// When the coach mark may appear: open on the main panel, controls showing.
     /// Keys off `expanded` (the open animation is covered by the task's delay)
     /// — `isFullyExpanded` doesn't reliably flip on device.
     private var tapHintWindow: Bool {
-        fullScreenAvailable && !stage.controlsMinimized && model.state.isPlaying
+        !FeatureFlags.swipeOnlyPlayer && fullScreenAvailable && !stage.controlsMinimized && model.state.isPlaying
+    }
+
+    /// Swipe-only player: the "swipe up for the next track" hint comes
+    /// first (there's no tap step — a tap plays / pauses), once, the first
+    /// time the open player is on a playing track.
+    private var swipeHintWindow: Bool {
+        FeatureFlags.swipeOnlyPlayer && feedSwipeEnabled && model.state.isPlaying
+    }
+
+    /// Swipe-only player: full-screen mode whenever a track (not a workspace
+    /// file) is up.
+    private var swipeOnlyWanted: Bool {
+        FeatureFlags.swipeOnlyPlayer && model.currentFileId == nil
     }
 
     var body: some View {
@@ -55,6 +73,8 @@ struct ExpandableNowPlaying: View {
             .environment(\.miniPlayerHeight, collapsedFrame.height)
             // "Swipe left for comments" (once): the first time the player
             // moves to another track — any way — while open on the artwork.
+            // The walkthrough's last step: pull the player down (IntroModal.swift).
+            .overlay { TourSwipeDownHost(active: expanded) }
             .modifier(CommentsSwipeHintHost(
                 trackId: model.state.currentMediaID?.value,
                 eligible: expanded && selectedPanel == 0 && !commentsLocked,
@@ -74,10 +94,17 @@ struct ExpandableNowPlaying: View {
                 drag.keyboardUp = false
             }
             .onChange(of: expanded) {
+                // The walkthrough: opening the player is step 1 done;
+                // closing it (before swiping to comments) ends the tour.
+                if expanded, model.currentFileId == nil {
+                    TourCenter.shared.trackOpened()
+                } else if !expanded {
+                    TourCenter.shared.playerClosed()
+                }
                 if expanded {
                     // A workspace file opens straight onto its comments.
                     if commentsLocked { selectedPanel = 1 }
-                    stage.playerWillExpand()
+                    stage.playerWillExpand(fullScreen: swipeOnlyWanted && !commentsLocked)
                     withAnimation(.playerExpandAnimation) { drag.expandTrack = 1 }
                 } else {
                     withAnimation(.playerExpandAnimation) { drag.expandTrack = 0 }
@@ -159,8 +186,24 @@ struct ExpandableNowPlaying: View {
                 guard !Task.isCancelled, tapHintWindow, FullScreenTapHint.shouldShow else { return }
                 withAnimation(.easeOut(duration: 0.25)) { showTapHint = true }
             }
+            // Swipe-only: a file ↔ track change while open flips the mode
+            // (files keep their own player).
+            .onChange(of: swipeOnlyWanted) { _, want in
+                guard FeatureFlags.swipeOnlyPlayer else { return }
+                stage.setSwipeOnly(want, commentsOpen: selectedPanel == 1)
+            }
+            .task(id: swipeHintWindow) {
+                guard swipeHintWindow, FullScreenTapHint.shouldShow else { return }
+                let elapsed = playbackStartedAt.map { Date.now.timeIntervalSince($0) } ?? 0
+                try? await Task.sleep(for: .seconds(max(0.6, 1.2 - elapsed)))
+                guard !Task.isCancelled, swipeHintWindow, FullScreenTapHint.shouldShow else { return }
+                FullScreenTapHint.markSeen()
+                withAnimation(.easeOut(duration: 0.25)) { showSwipeHint = true }
+            }
             .onChange(of: selectedPanel) { _, panel in
                 if panel == 1 { stage.commentsDidOpen() } else { stage.commentsDidClose() }
+                // Comments opened (swipe or the bubble): the walkthrough's last step.
+                if panel == 1 { TourCenter.shared.commentsOpened() }
             }
             .onPreferenceChange(NowPlayingExpandProgressPreferenceKey.self) { [$isFullyExpanded] value in
                 let full = value >= 1
@@ -289,13 +332,31 @@ private extension ExpandableNowPlaying {
         stage.controlsMinimized && fullScreenAvailable
     }
 
-    /// A tap on empty space toggles full-screen mode. Taps on actual controls
-    /// are consumed by them and never reach this.
+    /// A tap on empty space toggles full-screen mode — or, in the swipe-only
+    /// player, plays / pauses. Taps on actual controls are consumed by them
+    /// and never reach this.
     func onPlayerTap() {
         guard fullScreenAvailable else { return }
+        if FeatureFlags.swipeOnlyPlayer {
+            // The glyph for what the tap does: pausing shows ⏸, resuming ▶.
+            // The flash first, the work after: it shows on this frame
+            // whatever starting / stopping the audio costs.
+            let pausing = model.state.isPlaying
+            playPauseFlash = .init(id: (playPauseFlash?.id ?? 0) + 1, pausing: pausing)
+            Task { @MainActor in model.onPlayPause() }
+            return
+        }
         // No scrubber redraws while the controls animate (see `holdProgress`).
         model.holdProgress(for: 0.36)
         stage.toggleFullScreen()
+    }
+
+    /// Holding anywhere on the open player (not over the comments, nor a
+    /// workspace file) opens the track's "…" options.
+    func onPlayerHold() {
+        guard fullScreenAvailable else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        showTrackOptions = true
     }
 
     /// The card's own shape (NowPlayingBackground's) for a workspace file;
@@ -397,6 +458,11 @@ private extension ExpandableNowPlaying {
                 // (A plain value, not a conditional modifier, so stepping
                 // between a file and a track never rebuilds the player.)
                 .environment(\.colorScheme, model.currentFileId == nil ? .dark : appColorScheme)
+                // Tap feedback, centred on the player; never takes touches.
+                if expanded {
+                    PlayPauseFlash(event: playPauseFlash)
+                        .frame(width: size.width, height: size.height)
+                }
                 ExpandProgressTracker(drag: drag)
                 CoverageReporter(drag: drag, expanded: expanded, controller: model)
             }
@@ -410,6 +476,8 @@ private extension ExpandableNowPlaying {
             // isn't clipped), turning it into an invisible tap-catcher that
             // made the tab bar unresponsive after dismissing the player.
             .onTapGesture { onPlayerTap() }
+            .onLongPressGesture(minimumDuration: 0.4) { onPlayerHold() }
+            .playerTrackOptions(isPresented: $showTrackOptions)
             .frame(height: expanded ? nil : collapsedFrame.height, alignment: .top)
             // A workspace file's player lives INSIDE the card: revealed as the
             // card grows from the mini player, hidden as it shrinks. (Its
@@ -443,7 +511,9 @@ private extension ExpandableNowPlaying {
     }
 
     func handleGestureChange(value: PanGesture.Value, viewSize: CGSize) {
-        guard expanded else { return }
+        // A finger still down from the hold mustn't drag the player about
+        // behind the options sheet.
+        guard expanded, !showTrackOptions else { return }
         // The file waveform (scrub / your comment's marker) owns this touch.
         if drag.surfaceDragActive { drag.surfaceClaimed = true }
         guard !drag.surfaceClaimed else { return }
@@ -619,6 +689,57 @@ private extension View {
 /// perfect step, and on a fast swipe (and for a frame as it lands) the wash
 /// showed between them as a light band. Reads the per-frame drag here so
 /// only this view re-renders.
+/// The swipe-only player's tap feedback (TikTok's): a play / pause glyph
+/// that pops in at the centre and fades away. Each new `event` replays it,
+/// cutting short one still showing.
+struct PlayPauseFlash: View {
+    struct Event: Equatable {
+        let id: Int
+        /// The tap paused (⏸) or resumed (▶).
+        let pausing: Bool
+    }
+
+    let event: Event?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    @State private var pausing = false
+    @State private var run: Task<Void, Never>?
+
+    var body: some View {
+        Image(systemName: pausing ? "pause.fill" : "play.fill")
+            .font(.system(size: 34, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 84, height: 84)
+            .background(.black.opacity(0.4), in: Circle())
+            .scaleEffect(visible || reduceMotion ? 1 : 1.35)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            // A NEW tap only — never on appear: the player builds this view
+            // as it opens, and a `.task(id:)` replayed the last tap then.
+            .onChange(of: event) { _, event in
+                guard let event else { return }
+                run?.cancel()
+                var reset = Transaction()
+                reset.disablesAnimations = true
+                withTransaction(reset) {
+                    pausing = event.pausing
+                    visible = false
+                }
+                withAnimation(.spring(duration: 0.14, bounce: 0.25)) { visible = true }
+                run = Task {
+                    try? await Task.sleep(for: .milliseconds(280))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { visible = false }
+                }
+            }
+            .onDisappear {
+                run?.cancel()
+                visible = false
+            }
+    }
+}
+
 private struct FeedGapFloor: View {
     let stage: PlayerStageModel
 

@@ -42,13 +42,46 @@ final class FeedStore {
     private(set) var artists: [ExploreArtistItem] = []
     private(set) var artistRoles: [String] = []
     private(set) var artistsHasMore = true
-    /// Every public track (`get_home_feed`, the web's "Fresh tracks"):
-    /// Discover your taste's pool and its "More like this" list.
+    /// A shuffled page of public tracks (`get_home_feed`): Discover your
+    /// taste's pool and its "More like this" list.
     private(set) var allTracks: [HomeTrack] = []
-    private(set) var allTracksHasMore = true
-    private var allTracksLoading = false
+    private var allTracksLoaded = false
     /// One shuffle per launch, so paging stays consistent (web: per user).
-    private let allTracksSeed = Int.random(in: 1 ... 1_000_000)
+    private let feedSeed = Int.random(in: 1 ... 1_000_000)
+
+    /// Explore's Spotlight: the day's five artists, the same for everyone
+    /// all day (New York's), a new five at midnight.
+    private(set) var spotlight: [ExploreArtistItem] = []
+    private(set) var spotlightLoaded = false
+    /// Which of their tracks each one starts on: a new number every load.
+    private(set) var spotlightRound = 0
+    /// Who can be picked: artists with a video, and those with only audio.
+    private var spotlightVideo: [ExploreArtistItem] = []
+    private var spotlightAudio: [ExploreArtistItem] = []
+    /// The day `spotlight` is for.
+    private var spotlightDay = 0
+    private var spotlightWanted = false
+    private var spotlightGeneration = 0
+    private static let spotlightSize = 5
+
+    /// Explore's "Fresh from your community": shuffled, paged. Artists kept out
+    /// of discovery (`users.discovery_hidden`) are left out by the server.
+    private(set) var freshTracks: [HomeTrack] = []
+    var freshHasMore: Bool { !freshCursor.atEnd }
+    private(set) var freshLoaded = false
+    /// The last load failed with nothing on screen.
+    private(set) var freshFailed = false
+    private var freshCursor = FreshCursor()
+    private static let freshPageSize = 40
+    /// The most rows the feed RPCs return at once.
+    private static let maxPage = 100
+
+    /// Where the next page of fresh tracks starts.
+    private struct FreshCursor {
+        /// Rows so far.
+        var offset = 0
+        var atEnd = false
+    }
 
     /// Tracks flagged open for collab — the More-artists "Open for collab on" row.
     private(set) var collabTracks: [HomeTrack] = []
@@ -75,6 +108,10 @@ final class FeedStore {
 
     private var followingInFlight = false
     private var artistsInFlight = false
+    private var freshInFlight = false
+    /// Bumped on every reload / reset / removal so a stale page can't land.
+    private var freshGeneration = 0
+    private var allTracksGeneration = 0
     /// Bumped on every role change / reset so a stale page can't land.
     private var artistsGeneration = 0
     private var locationsGeneration = 0
@@ -120,6 +157,7 @@ final class FeedStore {
         artistsHasMore = true
         collabTracks = []
         collabTracksLoaded = false
+        dropTrackFeeds()
         artistLocations = []
         locationsLoaded = false
         locationsRolesKey = nil
@@ -127,6 +165,31 @@ final class FeedStore {
         artistsLoaded = false
         artistsGeneration += 1
         locationsGeneration += 1
+        spotlight = []
+        spotlightVideo = []
+        spotlightAudio = []
+        spotlightLoaded = false
+        spotlightWanted = false
+        spotlightGeneration += 1
+    }
+
+    /// Back to "nothing loaded" for the two track feeds.
+    private func dropTrackFeeds() {
+        allTracks = []
+        allTracksLoaded = false
+        freshTracks = []
+        freshCursor = FreshCursor()
+        freshLoaded = false
+        freshFailed = false
+        ignoreTrackFeedsInFlight()
+    }
+
+    /// Whatever is still loading was asked for before a change that rules it
+    /// out (sign-out, a block, a delete): drop it when it lands.
+    private func ignoreTrackFeedsInFlight() {
+        allTracksGeneration += 1
+        freshGeneration += 1
+        freshInFlight = false
     }
 
     // MARK: - Charts
@@ -184,8 +247,20 @@ final class FeedStore {
         async let home: Void = loadHomeData()
         async let artistsDone: Void = reloadArtists()
         async let locations: Void = reloadLocations()
-        _ = await (home, artistsDone, locations)
+        async let tracks: Void = reloadTrackFeeds()
+        async let spot: Void = reloadSpotlightIfUsed()
+        _ = await (home, artistsDone, locations, tracks, spot)
     }
+
+    /// The two track feeds again, in place; only ones that were asked for.
+    private func reloadTrackFeeds() async {
+        async let pool: Void = reloadAllTracksIfUsed()
+        async let fresh: Void = reloadFreshIfUsed()
+        _ = await (pool, fresh)
+    }
+
+    private func reloadAllTracksIfUsed() async { if allTracksLoaded { await reloadAllTracks() } }
+    private func reloadFreshIfUsed() async { if freshLoaded || freshFailed { await reloadFresh() } }
 
     // MARK: - My Network (paged)
 
@@ -230,6 +305,12 @@ final class FeedStore {
     }
 
     // MARK: - Collab artists (role-filtered, paged)
+
+    /// Everyone but you.
+    func artists(besides userId: String?) -> [ExploreArtistItem] {
+        let me = userId?.lowercased()
+        return artists.filter { $0.id.lowercased() != me }
+    }
 
     func loadArtistsIfNeeded() async {
         guard !artistsLoaded else { return }
@@ -281,28 +362,216 @@ final class FeedStore {
         } catch { debugLog("[FeedStore] artists more: \(error)") }
     }
 
-    // MARK: - All tracks
+    // MARK: - Spotlight
 
-    /// First page of every track, once.
-    func loadAllTracksIfNeeded() async {
-        guard allTracks.isEmpty else { return }
-        await loadMoreAllTracks()
+    func loadSpotlightIfNeeded() async {
+        guard !spotlightLoaded else { return }
+        await reloadSpotlight()
     }
 
-    /// The next page (100) of every track.
-    func loadMoreAllTracks() async {
-        guard allTracksHasMore, !allTracksLoading else { return }
-        allTracksLoading = true
-        defer { allTracksLoading = false }
-        let page = 100
+    private func reloadSpotlightIfUsed() async { if spotlightWanted { await reloadSpotlight() } }
+
+    /// Who can be spotlit — every discoverable artist with a track that plays
+    /// — then the day's five. (It was the five most-followed, every time.)
+    private func reloadSpotlight() async {
+        spotlightWanted = true
+        spotlightGeneration += 1
+        let generation = spotlightGeneration
+        async let peopleRows = try? service.getExploreArtists(roles: [], limit: 200, offset: 0, discoverableOnly: true)
+        async let trackRows = spotlightTracks()
+        let (people, feed) = await (peopleRows, trackRows)
+        guard generation == spotlightGeneration, !Task.isCancelled else { return }
+        // A failed refresh keeps the day's five that are up.
+        if people == nil || feed == nil, !spotlight.isEmpty, spotlightDay == Self.today { return }
+        let found = people.map(mapArtists) ?? artists
+        // Failed with nothing to show: keep what's up; the next load retries.
+        guard !found.isEmpty else { return }
+        let tracks = (feed ?? []).filter { $0.audioURL != nil }
+        let withTrack = Set(tracks.compactMap { $0.artistId?.lowercased() })
+        let withVideo = Set(tracks.filter(\.hasVisual).compactMap { $0.artistId?.lowercased() })
+        spotlightVideo = found.filter { withVideo.contains($0.id.lowercased()) }
+        spotlightAudio = found.filter {
+            let id = $0.id.lowercased()
+            // The tracks didn't load: anyone, rather than no one.
+            return withTrack.isEmpty || (withTrack.contains(id) && !withVideo.contains(id))
+        }
+        spotlightRound = Int.random(in: 1 ... Int.max)
+        pickSpotlight()
+        // Picked without everything: not the day's real five, so the next
+        // return to Explore tries again.
+        if people == nil || feed == nil { spotlightDay = 0 }
+        spotlightLoaded = true
+    }
+
+    /// Every public track, not a random page of them: everyone has to pick
+    /// from the same artists to get the same five.
+    private func spotlightTracks() async -> [HomeTrack]? {
+        var rows: [ApiFeedTrack] = []
+        for page in 0 ..< 10 {
+            guard let next = try? await service.getHomeFeed(seed: 0, limit: Self.maxPage, offset: page * Self.maxPage) else { return nil }
+            rows += next
+            if next.count < Self.maxPage { break }
+        }
+        return mapFeed(rows)
+    }
+
+    /// Past midnight with the app open: the new day's five.
+    func updateSpotlightDay() async {
+        guard spotlightLoaded, spotlightDay != Self.today else { return }
+        await reloadSpotlight()
+    }
+
+    /// Days since 1970, in New York.
+    private static var today: Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = MeetupTime.zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
+        calendar.timeZone = .gmt
+        return Int((calendar.date(from: parts)?.timeIntervalSince1970 ?? 0) / 86400)
+    }
+
+    /// Plays the week out from its first day, so nobody comes up twice in a
+    /// week (while there are enough artists).
+    private func pickSpotlight() {
+        let today = Self.today
+        var shown = Set<String>()
+        var five: [ExploreArtistItem] = []
+        for day in (today - today % 7) ... today {
+            five = Array(Self.shuffled(spotlightVideo.filter { !shown.contains($0.id) }, day: day).prefix(Self.spotlightSize))
+            if five.count < Self.spotlightSize {
+                // Everyone's had a turn: start over, after the few left.
+                let left = Set(five.map(\.id))
+                shown = []
+                five += Self.shuffled(spotlightVideo.filter { !left.contains($0.id) }, day: day).prefix(Self.spotlightSize - five.count)
+                five += Self.shuffled(spotlightAudio, day: day).prefix(Self.spotlightSize - five.count)
+            }
+            shown.formUnion(five.map(\.id))
+        }
+        // Your own turn: you see the day's next artist instead.
+        if let me = service.currentUserId, let mine = five.firstIndex(where: { $0.id.lowercased() == me }) {
+            let taken = shown.union(five.map(\.id))
+            if let next = Self.shuffled(spotlightVideo + spotlightAudio, day: today).first(where: { !taken.contains($0.id) }) {
+                five[mine] = next
+            } else {
+                five.remove(at: mine)
+            }
+        }
+        spotlight = five
+        spotlightDay = today
+    }
+
+    /// The day's order: the same on every device (`Hasher` differs per launch).
+    private static func shuffled(_ people: [ExploreArtistItem], day: Int) -> [ExploreArtistItem] {
+        let keyed: [(key: UInt64, artist: ExploreArtistItem)] = people.map { a in
+            (key: stableHash("\(day)|\(a.id.lowercased())"), artist: a)
+        }
+        return keyed
+            .sorted { $0.key == $1.key ? $0.artist.id < $1.artist.id : $0.key < $1.key }
+            .map(\.artist)
+    }
+
+    /// FNV-1a, mixed once more at the end.
+    private static func stableHash(_ text: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100_0000_01b3
+        }
+        hash ^= hash >> 33
+        return hash &* 0xff51_afd7_ed55_8ccd
+    }
+
+    // MARK: - Discover pool
+
+    /// What Discover your taste draws from: the shuffled page plus today's
+    /// charts, each track once, only ones that can play.
+    var discoverPool: [HomeTrack] {
+        var seen = Set<String>()
+        return (allTracks + popularTracks + demos + samples)
+            .filter { $0.audioURL != nil && seen.insert($0.id).inserted }
+    }
+
+    /// The shuffled page of tracks, once.
+    func loadAllTracksIfNeeded() async {
+        guard !allTracksLoaded else { return }
+        await reloadAllTracks()
+    }
+
+    private func reloadAllTracks() async {
+        allTracksGeneration += 1
+        let generation = allTracksGeneration
         do {
-            let rows = mapFeed(try await service.getHomeFeed(seed: allTracksSeed, limit: page, offset: allTracks.count))
-            let have = Set(allTracks.map(\.id))
-            allTracks += rows.filter { !have.contains($0.id) }
-            allTracksHasMore = rows.count == page
+            let rows = mapFeed(try await service.getHomeFeed(seed: feedSeed, limit: Self.maxPage, offset: 0))
+            guard generation == allTracksGeneration else { return }
+            allTracks = rows
+            allTracksLoaded = true
         } catch {
             debugLog("[FeedStore] all tracks: \(error)")
         }
+    }
+
+    // MARK: - Fresh tracks (shuffled, paged)
+
+    func loadFreshIfNeeded() async {
+        guard !freshLoaded else { return }
+        await reloadFresh()
+    }
+
+    /// The first page, or as many as are already showing: a refresh swaps the
+    /// rows in place, and never shortens a page someone has scrolled down.
+    func reloadFresh() async {
+        freshGeneration += 1
+        let generation = freshGeneration
+        freshInFlight = true
+        freshFailed = false
+        defer { if generation == freshGeneration { freshInFlight = false } }
+        let wanted = max(freshTracks.count, 1)
+        var rows: [HomeTrack] = []
+        var cursor = FreshCursor()
+        do {
+            repeat {
+                let page = try await freshPage(after: cursor, limit: wanted > Self.freshPageSize ? Self.maxPage : Self.freshPageSize)
+                guard generation == freshGeneration else { return }
+                rows = appendUnique(rows, page.tracks)
+                cursor = page.next
+            } while rows.count < wanted && !cursor.atEnd
+            freshTracks = rows
+            freshCursor = cursor
+            freshLoaded = true
+        } catch {
+            guard generation == freshGeneration else { return }
+            freshFailed = freshTracks.isEmpty
+            debugLog("[FeedStore] fresh: \(error)")
+        }
+    }
+
+    func loadMoreFresh() async {
+        guard freshLoaded, freshHasMore, !freshInFlight else { return }
+        let generation = freshGeneration
+        freshInFlight = true
+        defer { if generation == freshGeneration { freshInFlight = false } }
+        do {
+            // On past a page that adds nothing (all of it unplayable or
+            // already here): no new card would appear to ask for the next.
+            var rows = freshTracks
+            var cursor = freshCursor
+            repeat {
+                let page = try await freshPage(after: cursor, limit: Self.freshPageSize)
+                guard generation == freshGeneration else { return }
+                rows = appendUnique(rows, page.tracks)
+                cursor = page.next
+            } while rows.count == freshTracks.count && !cursor.atEnd
+            freshTracks = rows
+            freshCursor = cursor
+        } catch { debugLog("[FeedStore] fresh more: \(error)") }
+    }
+
+    private func freshPage(after cursor: FreshCursor, limit: Int) async throws -> (tracks: [HomeTrack], next: FreshCursor) {
+        var next = cursor
+        let rows = try await service.getHomeFeed(seed: feedSeed, limit: limit, offset: cursor.offset)
+        next.offset += rows.count
+        next.atEnd = rows.count < limit
+        return (mapFeed(rows).filter { $0.audioURL != nil }, next)
     }
 
     func loadCollabTracksIfNeeded() async {
@@ -365,10 +634,12 @@ final class FeedStore {
 
     // MARK: - Cross-domain events
 
-    /// After the user posts content: refetch the charts in place, without any
-    /// loading-state churn (runs off the store's own subscription).
+    /// After the user posts content: refetch the charts and track feeds in
+    /// place, without any loading-state churn (runs off the store's own
+    /// subscription).
     func refreshAfterOwnPost() async {
         await service.invalidateHomeCaches()
+        async let feeds: Void = reloadTrackFeeds()
         if let response = try? await service.getHomeTracks() {
             popularTracks = mapTracks(response.popularTracks)
             demos = mapTracks(response.demos)
@@ -376,6 +647,7 @@ final class FeedStore {
             prefetchCovers(popularTracks + demos + samples)
             loadState = .loaded
         }
+        await feeds
     }
 
     /// Refetches every loaded surface after a block/unblock — only re-runs
@@ -402,7 +674,13 @@ final class FeedStore {
         samples.removeAll(where: theirs)
         followingTracks.removeAll(where: theirs)
         collabTracks.removeAll(where: theirs)
+        ignoreTrackFeedsInFlight()
+        allTracks.removeAll(where: theirs)
+        freshTracks.removeAll(where: theirs)
         artists.removeAll { $0.id.lowercased() == id }
+        spotlight.removeAll { $0.id.lowercased() == id }
+        spotlightVideo.removeAll { $0.id.lowercased() == id }
+        spotlightAudio.removeAll { $0.id.lowercased() == id }
         artistLocations.removeAll { $0.artist.id.lowercased() == id }
     }
 
@@ -415,6 +693,9 @@ final class FeedStore {
         samples.removeAll { $0.id.lowercased() == id }
         followingTracks.removeAll { $0.id.lowercased() == id }
         collabTracks.removeAll { $0.id.lowercased() == id }
+        ignoreTrackFeedsInFlight()
+        allTracks.removeAll { $0.id.lowercased() == id }
+        freshTracks.removeAll { $0.id.lowercased() == id }
     }
 
     /// A track's metadata changed — refetch the charts in place.
@@ -428,6 +709,11 @@ final class FeedStore {
         storage.resolveTrackUrl(path).flatMap { URL(string: $0) }
     }
 
+    /// Avatars live in their own bucket (`url` above is the track covers').
+    private func avatar(_ path: String?) -> URL? {
+        storage.avatarUrl(pathOrUrl: path).flatMap { URL(string: $0) }
+    }
+
     private func mapTracks(_ apiTracks: [ApiHomeTrack]?) -> [HomeTrack] {
         // cover_url is a bare `post-uploads` path; audio_url a `track-media` object
         // (a placeholder URL the player signs when it plays).
@@ -439,7 +725,10 @@ final class FeedStore {
                 coverURL: url(track.coverUrl),
                 audioURL: storage.trackMediaURL(track.audioUrl),
                 streams: track.streams,
-                durationMs: track.durationMs
+                durationMs: track.durationMs,
+                artistId: track.artistId,
+                artistAvatarURL: avatar(track.artistProfileImageUrl),
+                hasVisual: track.hasVisual ?? false
             )
         } ?? []
     }
@@ -455,8 +744,7 @@ final class FeedStore {
                 streams: t.streams,
                 durationMs: t.durationMs,
                 artistId: t.artistId,
-                artistAvatarURL: url(t.artistProfileImageUrl),
-                genre: t.genre,
+                artistAvatarURL: avatar(t.artistProfileImageUrl),
                 hasVisual: t.hasVisual ?? false,
                 lookingForCollab: t.lookingForCollab ?? false
             )

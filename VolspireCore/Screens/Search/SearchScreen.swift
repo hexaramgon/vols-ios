@@ -259,7 +259,7 @@ private extension SearchScreen {
                 .font(.appSubheadline)
                 .foregroundStyle(Color.vText3)
                 .multilineTextAlignment(.center)
-            Text("Try a different term or browse by genre")
+            Text("Try a different term")
                 .font(.appCaption)
                 .foregroundStyle(Color.vText4)
         }

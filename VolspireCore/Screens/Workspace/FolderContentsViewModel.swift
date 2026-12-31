@@ -38,7 +38,9 @@ final class FolderContentsViewModel {
 
     var files: [ApiFolderFile] { workspace?.files(in: folderId) ?? [] }
     /// Packs linked into the folder (references; they open the pack page).
-    var packs: [ApiFolderPack] { workspace?.packs(in: folderId) ?? [] }
+    var packs: [ApiFolderPack] {
+        FeatureFlags.marketplaceTab ? workspace?.packs(in: folderId) ?? [] : []
+    }
     var loadingState: LoadState { workspace?.fileLoadState(folderId) ?? .idle }
     var showFilePicker = false
     /// In-flight / failed uploads, shown above the real file rows.
@@ -120,7 +122,12 @@ final class FolderContentsViewModel {
     func loadShareLink() async {
         defer { shareLinkResolved = true }
         guard isOwner else { return }
-        shareLink = try? await supabaseService.getFolderShareLink(folderId: folderId)
+        do {
+            shareLink = try await supabaseService.getFolderShareLink(folderId: folderId)
+        } catch {
+            // Not "no link": the share sheet finds out for itself.
+            debugLog("[FolderContentsVM] share link: \(error)")
+        }
     }
 
     /// The link's status is known (fetched, or not the owner's to see). The
@@ -720,6 +727,12 @@ final class FolderContentsViewModel {
     }
 
     /// "MP3 · 3:12 · 4.2 MB" — the extension (as data), duration, size.
+    /// You put it here (uploaded the file / added the track).
+    func isMine(_ file: ApiFolderFile) -> Bool {
+        guard let uid = supabaseService.currentUserId else { return false }
+        return file.ownerId.caseInsensitiveCompare(uid) == .orderedSame
+    }
+
     func fileCaption(_ file: ApiFolderFile) -> String {
         var parts: [String] = []
         let ext = (file.name as NSString).pathExtension

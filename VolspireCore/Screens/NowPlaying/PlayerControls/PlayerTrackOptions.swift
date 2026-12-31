@@ -77,12 +77,21 @@ private struct PlayerTrackOptions: ViewModifier {
             // track's detail had loaded (and never for workspace files). If
             // the artist isn't known yet, those rows wait, dimmed.
             VStack(spacing: 0) {
-                OptionSheetRow(icon: .listPlus, title: "Add to playlist") { choose(.addToPlaylist) }
-                OptionSheetRow(icon: model.isSaved ? .bookmarkFill : .bookmark, title: model.isSaved ? "Saved" : "Save") {
-                    Task { await model.toggleSave() }
+                // Hidden behind FeatureFlags.playlists.
+                if FeatureFlags.playlists {
+                    OptionSheetRow(icon: .listPlus, title: "Add to playlist") { choose(.addToPlaylist) }
+                }
+                // Hidden behind FeatureFlags.saving.
+                if FeatureFlags.saving {
+                    OptionSheetRow(icon: model.isSaved ? .bookmarkFill : .bookmark, title: model.isSaved ? "Saved" : "Save") {
+                        Task { await model.toggleSave() }
+                    }
                 }
                 OptionSheetRow(icon: .share2, title: "Share") { choose(.share) }
-                OptionSheetRow(icon: .folderPlus, title: "Add to Workspace") { choose(.addToWorkspace) }
+                // Hidden behind FeatureFlags.addToWorkspace.
+                if FeatureFlags.addToWorkspace {
+                    OptionSheetRow(icon: .folderPlus, title: "Add to Workspace") { choose(.addToWorkspace) }
+                }
                 OptionSheetRow(icon: .flag, title: "Report track") { choose(.reportSong) }
                 Group {
                     OptionSheetRow(icon: .user, title: "View artist") { choose(.viewArtist) }

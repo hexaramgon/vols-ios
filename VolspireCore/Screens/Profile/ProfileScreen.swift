@@ -53,6 +53,17 @@ struct ProfileScreen: View {
     /// Edit Profile). Edits mutate the shared view model directly, so
     /// returning needs no refetch.
     @State private var didLoad = false
+    /// Portfolio (collab-first): flips true as the loaded page first shows,
+    /// and the hero + sections settle in one after another (`blurArrive`)
+    /// while the skeleton fades off. Once per screen — tab revisits and
+    /// pop-returns don't replay it.
+    @State private var portfolioArrived = false
+    /// Portfolio: the loading skeleton is held back a beat and only shown if
+    /// the load is slow. A fast load skips it and the page assembles itself
+    /// (`blurArrive`); a slow one shows it, and the page then just replaces
+    /// it with no entrance — the skeleton fading out while the page blurred
+    /// in over the same spots read as a smeary double image.
+    @State private var skeletonShown = false
 
     let userId: String?
 
@@ -68,8 +79,23 @@ struct ProfileScreen: View {
         // looked like it was animating in.
         ZStack {
             if isInitialLoading {
-                ScrollView { ProfileSkeleton(isOwnProfile: isOwnProfile, seed: ProfileSeeds.seed(for: resolvedUserId)) }
+                ScrollView {
+                    if FeatureFlags.collabFirst {
+                        // The centred portfolio layout (the old skeleton's
+                        // left-hand avatar flashed before it).
+                        PortfolioSkeleton(seed: ProfileSeeds.seed(for: resolvedUserId))
+                    } else {
+                        ProfileSkeleton(isOwnProfile: isOwnProfile, seed: ProfileSeeds.seed(for: resolvedUserId))
+                    }
+                }
                     .scrollDisabled(true)
+                    .opacity(!FeatureFlags.collabFirst || skeletonShown ? 1 : 0)
+                    .task {
+                        guard FeatureFlags.collabFirst, !skeletonShown else { return }
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.2)) { skeletonShown = true }
+                    }
                     .transition(.opacity)
                     .zIndex(1)
             } else if isError {
@@ -104,7 +130,19 @@ struct ProfileScreen: View {
             darkHero: false,
             onBack: userId != nil ? { dismiss() } : nil
         ) {
-            if !isOwnProfile {
+            if FeatureFlags.collabFirst {
+                // The portfolio hero's two capsules are the main actions;
+                // Settings (yours) / Share / "…" (theirs) ride the bar.
+                if isOwnProfile {
+                    HeaderIconButton(icon: .settings) { router.navigateToSettings() }
+                        .accessibilityLabel("Settings")
+                } else {
+                    HeaderIconButton(icon: .share2) { showShareSheet = true }
+                        .accessibilityLabel("Share profile")
+                    HeaderIconButton(icon: .ellipsis) { showUserOptions = true }
+                        .accessibilityLabel("More options")
+                }
+            } else if !isOwnProfile {
                 HeaderIconButton(icon: .ellipsis) { showUserOptions = true }
                     .accessibilityLabel("More options")
             }
@@ -218,6 +256,22 @@ struct ProfileScreen: View {
     private var loadedContent: some View {
         ScrollView {
             VStack(spacing: 0) {
+                if FeatureFlags.collabFirst {
+                    PortfolioHeroView(
+                        viewModel: viewModel,
+                        isOwnProfile: isOwnProfile,
+                        userId: resolvedUserId,
+                        onEditProfile: { showEditProfile = true },
+                        onShareProfile: { showShareSheet = true },
+                        avatarHidden: avatarPreview.mounted,
+                        onAvatarTap: { frame in
+                            if let url = viewModel.profileImageURL {
+                                avatarPreview.present(url: url, sourceFrame: frame)
+                            }
+                        }
+                    )
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
+                } else {
                 ProfileHeroView(
                     viewModel: viewModel,
                     isOwnProfile: isOwnProfile,
@@ -232,20 +286,29 @@ struct ProfileScreen: View {
                     }
                 )
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heroHeight = $0 }
-                ProfileTabBar(tabs: visibleTabs, selected: selectedTab, onSelect: select)
-                    // Sizes (not positions) — they change on layout only,
-                    // never per scroll frame.
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabBarHeight = $0 }
-                ProfileTabContent(
-                    viewModel: viewModel,
-                    selected: selectedTab,
-                    isOwnProfile: isOwnProfile
-                )
-                // Fills the rest of the screen under the tab bar. (No sideways
-                // swipe between tabs here — tabs change from the tab bar only.)
-                .frame(minHeight: tabContentMinHeight, alignment: .top)
+                }
+                if FeatureFlags.collabFirst {
+                    // Collab-first: one portfolio scroll instead of tabs.
+                    ProfilePortfolio(viewModel: viewModel, isOwnProfile: isOwnProfile)
+                } else {
+                    ProfileTabBar(tabs: visibleTabs, selected: selectedTab, onSelect: select)
+                        // Sizes (not positions) — they change on layout only,
+                        // never per scroll frame.
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabBarHeight = $0 }
+                    ProfileTabContent(
+                        viewModel: viewModel,
+                        selected: selectedTab,
+                        isOwnProfile: isOwnProfile
+                    )
+                    // Fills the rest of the screen under the tab bar. (No sideways
+                    // swipe between tabs here — tabs change from the tab bar only.)
+                    .frame(minHeight: tabContentMinHeight, alignment: .top)
+                }
             }
         }
+        // Arrived from the start (no entrance) when the skeleton was showing.
+        .environment(\.blurArrived, !FeatureFlags.collabFirst || portfolioArrived || skeletonShown)
+        .onAppear { portfolioArrived = true }
         .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         // No iOS 26 top scroll edge effect: the profile draws its own bar,
@@ -280,29 +343,59 @@ private extension ProfileScreen {
         return false
     }
 
+    /// Hide / Unhide. Unhide puts back what the track was (public or
+    /// unlisted); when this phone doesn't know, it asks before making the
+    /// track public.
+    private func hideAction(for track: ProfileTrack) -> TrackOptionsSheet.Action {
+        guard track.isPrivate else {
+            return .init(icon: .eyeOff, title: "Hide Track", awaitsCompletion: true) {
+                await visibilityChanged(viewModel.hideTrack(track), of: track, failure: "Couldn't hide the track. Try again.")
+            }
+        }
+        let failure = "Couldn't unhide the track. Try again."
+        if let previous = HiddenTracks.previous(trackId: track.id) {
+            return .init(icon: .eye, title: "Unhide Track", awaitsCompletion: true) {
+                await visibilityChanged(viewModel.unhideTrack(track, to: previous), of: track, failure: failure)
+            }
+        }
+        return .init(
+            icon: .eye, title: "Unhide Track",
+            confirm: DestructiveConfirm(
+                icon: .globe,
+                title: "Make this track public?",
+                message: "Anyone will be able to find and play it. To share it by link only, edit the track and pick Unlisted.",
+                actionLabel: "Make public",
+                destructive: false
+            ) {
+                await visibilityChanged(viewModel.unhideTrack(track, to: .public), of: track, failure: failure)
+            }
+        )
+    }
+
+    private func visibilityChanged(_ succeeded: Bool, of track: ProfileTrack, failure: String) async {
+        guard succeeded else {
+            ToastCenter.shared.show(failure, style: .error)
+            return
+        }
+        // Visibility feeds the home rails AND the Library uploads section —
+        // refetch both in place (a hidden track must stop being offered).
+        async let feedDone: Void = feedStore.trackEdited(track.id)
+        async let libraryDone: Void = libraryStore.trackEdited(track.id)
+        _ = await (feedDone, libraryDone)
+    }
+
     /// The Edit/Hide-Unhide/Delete rows for a track's "…" options sheet.
     func trackOptionsActions(for track: ProfileTrack) -> [TrackOptionsSheet.Action] {
         [
             .init(icon: .squarePen, title: "Edit Track") {
                 await viewModel.startEditingTrack(track.id)
             },
+        ] + (FeatureFlags.releases ? [
             .init(icon: .layers, title: "Add to Release") {
                 releasePickerTrack = track
             },
-            .init(
-                icon: track.isPrivate ? .eye : .eyeOff,
-                title: track.isPrivate ? "Unhide Track" : "Hide Track",
-                awaitsCompletion: true
-            ) {
-                if await viewModel.hideTrack(trackId: track.id, hide: !track.isPrivate) {
-                    // Visibility feeds the home rails AND the Library uploads
-                    // section — refetch both in place (a hidden track must
-                    // stop being offered).
-                    async let feedDone: Void = feedStore.trackEdited(track.id)
-                    async let libraryDone: Void = libraryStore.trackEdited(track.id)
-                    _ = await (feedDone, libraryDone)
-                }
-            },
+        ] : []) + [
+            hideAction(for: track),
             .init(
                 icon: .trash2, title: "Delete Track", isDestructive: true,
                 confirm: DestructiveConfirm(
@@ -398,7 +491,7 @@ private extension ProfileScreen {
 
     var visibleTabs: [ProfileTab] {
         // Marketplace only once the artist has packs to show.
-        let hasPacks = FeatureFlags.freePacks && !viewModel.marketplacePacks(isOwnProfile: isOwnProfile).isEmpty
+        let hasPacks = FeatureFlags.marketplaceTab && !viewModel.marketplacePacks(isOwnProfile: isOwnProfile).isEmpty
         return hasPacks ? [.tracks, .featuredOn, .market, .packs] : [.tracks, .featuredOn, .market]
     }
 

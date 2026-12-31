@@ -43,6 +43,9 @@ public final class MediaPlayer {
     /// set while the full-screen feed is on screen (a feed page loops until
     /// it's swiped away). Independent of `repeatMode`, which it leaves alone.
     public var loopsCurrentTrack = false
+    /// Whether a track that ends moves on to the next one (Settings →
+    /// Playback). Asked as each track ends; repeat-all always moves on.
+    public var autoplaysNext: @MainActor () -> Bool = { true }
     /// Shuffle mode. On: `items` becomes a shuffled reordering of the queue with
     /// the current track pinned first; off restores the order the queue was
     /// started with. Persists across queue swaps — a queue started while shuffle
@@ -286,7 +289,10 @@ public final class MediaPlayer {
         interruptedMediaID = nil
         interruptedElapsedTime = 0
         pendingResumeSeek = nil
+        // The engine too, not just the setting: the next track would otherwise
+        // keep the old speed while the player says 1×.
         audioEffects = .default
+        urlPlayer.applyEffects(.default)
         updateCommandProfile()
         systemMediaInterface.clearNowPlayingInfo()
         audioSession.setActive(false)
@@ -333,8 +339,10 @@ private extension MediaPlayer {
 
         if urlPlayer.currentURL != nil {
             audioSession.setActive(true)
-            urlPlayer.resume()
+            // State first: a resume that can't start reports back through the
+            // delegate, which sets it to paused.
             state = .playing(media: mediaID)
+            urlPlayer.resume()
             updateCommandProfile()
             updateSystemNowPlaying()
         } else {
@@ -552,6 +560,7 @@ extension MediaPlayer: AudioSessionDelegate {
         // Apple's guidance: by the time `.began` arrives the system has ALREADY
         // interrupted our session — do not deactivate it again; just bring our
         // own state in line. (We reactivate on resume.)
+        urlPlayer.invalidateSoftPause()
         guard case let .playing(mediaID) = state else { return }
         interruptedMediaID = mediaID
         interruptedElapsedTime = urlPlayer.elapsedTime
@@ -559,6 +568,7 @@ extension MediaPlayer: AudioSessionDelegate {
     }
 
     func audioSessionOutputLost() {
+        urlPlayer.invalidateSoftPause()
         pause()
     }
 
@@ -568,6 +578,8 @@ extension MediaPlayer: AudioSessionDelegate {
     /// this alongside the route change — that one pauses, and then there's
     /// nothing to restart (no burst out of the speaker).
     func audioEngineConfigurationChanged() {
+        // A reconfigured engine has lost its prepared state, paused or not.
+        urlPlayer.invalidateSoftPause()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard let self, case .playing = self.state else { return }
@@ -578,6 +590,7 @@ extension MediaPlayer: AudioSessionDelegate {
 
     /// The engine died with the media server — show paused; Play restarts it.
     func audioSessionMediaServicesReset() {
+        urlPlayer.invalidateSoftPause()
         pause()
     }
 
@@ -665,6 +678,15 @@ extension MediaPlayer: URLAudioPlayerDelegate {
         }
     }
 
+    func urlAudioPlayerCouldNotResume(_: URLAudioPlayer) {
+        // The audio engine wouldn't start (another app holds the audio, or a
+        // route change is mid-flight). The track and its position are kept,
+        // so the next Play tries again.
+        guard let mediaID = state.currentMediaID else { return }
+        state = .paused(media: mediaID)
+        updateSystemNowPlaying()
+    }
+
     func urlAudioPlayerDidFail(_: URLAudioPlayer) {
         guard let mediaID = state.currentMediaID else { return }
         // Full teardown so the next Play reloads from scratch (resume() takes
@@ -686,7 +708,8 @@ extension MediaPlayer: URLAudioPlayerDelegate {
             loopToStart()
             return
         }
-        if let index = items.firstIndex(of: mediaID),
+        let movesOn = repeatMode == .all || autoplaysNext()
+        if movesOn, let index = items.firstIndex(of: mediaID),
            // Offline, tracks that aren't on the device are skipped.
            let next = playableIndex(from: index, step: 1, wraps: repeatMode == .all) {
             playItem(at: next)
@@ -696,9 +719,10 @@ extension MediaPlayer: URLAudioPlayerDelegate {
         // track at 0:00 with the whole queue up next again, so Play starts the
         // playlist over (Apple Music). It used to stay on the finished last
         // track with nothing queued. A single-track queue restarts that track.
+        // Autoplay off: stays on this track, at its start.
         urlPlayer.stop()
         progress = nil
-        state = .paused(media: items.first ?? mediaID)
+        state = .paused(media: movesOn ? items.first ?? mediaID : mediaID)
         updateMeta()
         updateCommandProfile()
         updateSystemNowPlaying()

@@ -3,7 +3,7 @@
 //  Volspire
 //
 //  Track upload form, mirroring the web's track-create page: cover + title
-//  + genre up top, then public preview, collaborators, tags, buyer
+//  up top, then public preview, collaborators, tags, buyer
 //  downloads, tier monetization, collaboration flag, and privacy — with the
 //  pinned Publish CTA and always-visible validation at the bottom.
 //
@@ -47,7 +47,6 @@ struct UploadTrackScreen: View {
     @State var showAudioPicker = false
     @State var showCoverPicker = false
     @State var showVideoPicker = false
-    @State var showGenrePicker = false
     /// The credit whose role sheet is open.
     @State var creditRoleTarget: TrackCredit?
     @State var showAssetPicker = false
@@ -150,9 +149,6 @@ struct UploadTrackScreen: View {
                 }
             }
         }
-        .sheet(isPresented: $showGenrePicker) {
-            GenrePickerSheet(genre: $viewModel.genre)
-        }
         .sheet(item: $creditRoleTarget) { credit in
             ChoiceSheet(
                 title: "@\(credit.username)",
@@ -204,6 +200,9 @@ struct UploadTrackScreen: View {
             // but it's still a Library pick.
             selectedLibraryAsset = nil
             pickSource = .library
+            // Replaces whatever was attached before: publishing goes by this,
+            // so an audio file picked earlier must not stay the media.
+            viewModel.mediaType = .video
             // Loading a large camera-roll video out of Photos has no progress
             // signal of its own — flip this on right away so the drop zone
             // doesn't just sit there looking frozen while it loads.

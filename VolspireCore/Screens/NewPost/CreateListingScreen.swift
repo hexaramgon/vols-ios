@@ -35,6 +35,7 @@ struct CreateListingScreen: View {
                         editDetailsSection
                         audioSection
                         tagsSection
+                        discoverySection
                     } else {
                         categorySection
                         VStack(alignment: .leading, spacing: 10) {
@@ -49,6 +50,7 @@ struct CreateListingScreen: View {
                         }
                         audioSection
                         tagsSection
+                        discoverySection
                     }
                 }
                 .padding(.horizontal, 20)
@@ -264,6 +266,16 @@ struct CreateListingScreen: View {
     }
 
     // MARK: - Tags
+
+    /// Hide from discovery: off the Board, Explore and search; still on
+    /// your profile and for anyone with the link.
+    private var discoverySection: some View {
+        UploadToggleRow(
+            label: "Hide from discovery",
+            hint: "Keeps it off the Board, Explore and search. It stays on your profile and anyone with the link can still open it.",
+            isOn: $viewModel.hiddenFromDiscovery
+        )
+    }
 
     private var tagsSection: some View {
         VStack(alignment: .leading, spacing: viewModel.isEditing ? 14 : 12) {

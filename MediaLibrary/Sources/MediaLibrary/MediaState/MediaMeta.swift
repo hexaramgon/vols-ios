@@ -15,7 +15,6 @@ public struct MediaMeta: Equatable, Hashable, Sendable {
     /// The artist's user id, when the source row carries one — lets a block
     /// drop every queued track of theirs (nil: fall back to the username).
     public let artistId: String?
-    public let genre: String?
     public let audioURL: URL?
     public let duration: TimeInterval?
     public let timestamp: Date?
@@ -27,7 +26,6 @@ public struct MediaMeta: Equatable, Hashable, Sendable {
         description: String? = nil,
         artist: String? = nil,
         artistId: String? = nil,
-        genre: String? = nil,
         audioURL: URL? = nil,
         duration: TimeInterval? = nil,
         timestamp: Date? = nil
@@ -38,7 +36,6 @@ public struct MediaMeta: Equatable, Hashable, Sendable {
         self.description = description
         self.artist = artist
         self.artistId = artistId
-        self.genre = genre
         self.audioURL = audioURL
         self.duration = duration
         self.timestamp = timestamp

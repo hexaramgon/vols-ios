@@ -5,10 +5,9 @@
 //  "Discover your taste" — the Collab tab's section under Popular Today. A
 //  slot machine for tracks: Spin runs a reel of covers that slows and lands
 //  on one, which plays. Swipe right (or ♥) if it's your vibe, left (or ✕)
-//  if not; every verdict teaches a small taste model (genre, artist, track
-//  type) and the next spin lands closer — early spins explore, later ones
-//  exploit (Akinator-style narrowing). The meter fills as it dials in, with
-//  the genres it has learned as chips.
+//  if not; every verdict teaches a small taste model (artist, track type)
+//  and the next spin lands closer — early spins explore, later ones exploit
+//  (Akinator-style narrowing). The meter fills as it dials in.
 //
 //  Prototype: the model lives in memory for the session (nothing is sent to
 //  the server), and the pool is every track the Home feed has loaded.
@@ -21,11 +20,10 @@ import SwiftUI
 // MARK: - Taste model
 
 /// Learns from likes / passes and picks the next track: a weighted score per
-/// track (genre, artist, type) plus random exploration that shrinks as more
+/// track (artist, type) plus random exploration that shrinks as more
 /// verdicts come in, so the picks converge on what you liked.
 @Observable @MainActor
 final class TasteModel {
-    private(set) var genreWeights: [String: Double] = [:]
     private(set) var artistWeights: [String: Double] = [:]
     private(set) var typeWeights: [String: Double] = [:]
     private(set) var verdicts = 0
@@ -41,11 +39,6 @@ final class TasteModel {
     /// once it has learned.
     private var exploration: Double { max(0.25, 2.0 - Double(verdicts) * 0.22) }
 
-    /// The genres you've liked most, strongest first.
-    var likedGenres: [String] {
-        genreWeights.filter { $0.value > 0 }.sorted { $0.value > $1.value }.prefix(3).map(\.key)
-    }
-
     var stage: String {
         switch verdicts {
         case 0: "Spin to start. Swipe right on what you like."
@@ -58,7 +51,6 @@ final class TasteModel {
 
     func record(_ track: HomeTrack, liked: Bool) {
         let delta = liked ? 1.0 : -0.8
-        if let g = track.genre?.lowercased(), !g.isEmpty { genreWeights[g, default: 0] += delta }
         if let a = track.artistId?.lowercased() { artistWeights[a, default: 0] += delta * 0.6 }
         typeWeights[track.typeLabel, default: 0] += delta * 0.35
         verdicts += 1
@@ -66,7 +58,7 @@ final class TasteModel {
     }
 
     func reset() {
-        genreWeights = [:]; artistWeights = [:]; typeWeights = [:]
+        artistWeights = [:]; typeWeights = [:]
         verdicts = 0; likes = 0; seen = []
     }
 
@@ -82,15 +74,13 @@ final class TasteModel {
     }
 
     /// Every track ordered closest-first to `anchor` and what you've liked
-    /// (same genre / artist / type as the anchor, plus the learned weights) —
+    /// (same artist / type as the anchor, plus the learned weights) —
     /// "More like this". No randomness.
     func ranked(_ pool: [HomeTrack], around anchor: HomeTrack) -> [HomeTrack] {
         func closeness(_ t: HomeTrack) -> Double {
             var s = 0.0
-            if let g = t.genre?.lowercased(), g == anchor.genre?.lowercased() { s += 3 }
             if let a = t.artistId, a == anchor.artistId { s += 2 }
             if t.typeLabel == anchor.typeLabel { s += 1 }
-            if let g = t.genre?.lowercased() { s += genreWeights[g] ?? 0 }
             if let a = t.artistId?.lowercased() { s += artistWeights[a] ?? 0 }
             return s + (typeWeights[t.typeLabel] ?? 0)
         }
@@ -99,7 +89,6 @@ final class TasteModel {
 
     private func score(_ t: HomeTrack) -> Double {
         var s = 0.0
-        if let g = t.genre?.lowercased() { s += genreWeights[g] ?? 0 }
         if let a = t.artistId?.lowercased() { s += artistWeights[a] ?? 0 }
         s += typeWeights[t.typeLabel] ?? 0
         return s + Double.random(in: 0 ... exploration)
@@ -114,6 +103,10 @@ struct DiscoverTasteSection: View {
     let playback: HomePlayback
     /// "More like this": the landed track + every track, closest first.
     var onMoreLikeThis: (HomeTrack, [HomeTrack]) -> Void = { _, _ in }
+    /// The section's wording (collab-first Explore rebrands it "Find your niche").
+    var title = "Discover your taste"
+    var intro = "A slot machine for songs. Spin, listen, swipe — it learns what you're into."
+    var meterLabel = "Taste meter"
 
     @State private var model = TasteModel()
     @State private var current: HomeTrack?
@@ -133,7 +126,7 @@ struct DiscoverTasteSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Discover your taste")
+                Text(title)
                     .font(.appFont.sectionTitle)
                     .foregroundStyle(Color.vText)
                 Text(model.stage)
@@ -187,10 +180,7 @@ struct DiscoverTasteSection: View {
                     .font(.appCalloutSemibold)
                     .foregroundStyle(Color.vText)
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text("@\(t.artist)")
-                    if let g = t.genre, !g.isEmpty { Text("· \(g)") }
-                }
+                Text("@\(t.artist)")
                 .font(.appFootnote)
                 .foregroundStyle(Color.vText3)
                 .lineLimit(1)
@@ -276,7 +266,7 @@ struct DiscoverTasteSection: View {
                 }
             }
             .frame(height: 130)
-            Text("A slot machine for songs. Spin, listen, swipe — it learns what you're into.")
+            Text(intro)
                 .font(.appSubheadline)
                 .foregroundStyle(Color.vText2)
                 .multilineTextAlignment(.center)
@@ -360,7 +350,7 @@ struct DiscoverTasteSection: View {
     private var meter: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Taste meter")
+                Text(meterLabel)
                     .font(.appCaptionMedium)
                     .foregroundStyle(Color.vText2)
                 Spacer()
@@ -384,25 +374,7 @@ struct DiscoverTasteSection: View {
             }
             .frame(height: 8)
             .animation(.spring(duration: 0.5), value: model.progress)
-
-            if !model.likedGenres.isEmpty {
-                HStack(spacing: 6) {
-                    Text("Into:")
-                        .font(.appCaption)
-                        .foregroundStyle(Color.vText3)
-                    ForEach(model.likedGenres, id: \.self) { g in
-                        Text(g.capitalized)
-                            .font(.appCaption2Medium)
-                            .foregroundStyle(Color.vTextRow)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.vControl, in: Capsule())
-                    }
-                }
-                .transition(.opacity)
-            }
         }
-        .animation(.smooth(duration: 0.25), value: model.likedGenres)
     }
 
     // MARK: Actions

@@ -4,8 +4,8 @@
 //
 //  Settings root, in the app's own list style: your account card on top
 //  (avatar, @name → Profile), then section-titled flat rows — Account
-//  (Security / Notifications / Privacy) and Support (About) — a red Sign out
-//  row, and the version footer. (Account & billing stays gated behind
+//  (General / Security / Notifications / Privacy), Preferences (App
+//  Preferences / Playback) and Support (About) — a red Sign out row, and the version footer. (Account & billing stays gated behind
 //  FeatureFlags.marketplace.) Each row pushes a page of grouped cards
 //  (SettingsComponents).
 //  No external web links — Help/Terms/Privacy render natively
@@ -23,6 +23,9 @@ struct SettingsScreen: View {
     @Environment(SocialStore.self) private var socialStore
     /// Sign-out drops the session — confirm before doing it.
     @State private var showLogoutConfirm = false
+    /// With offline saving hidden, only while tracks are still on the device.
+    /// Read on appear: removing them all must not pull the page being shown.
+    @State private var showsOfflinePlay = FeatureFlags.offlineSaving
 
     /// Clears the custom tab bar + home indicator + (when present) the floating
     /// mini-player — none of which are part of this pushed screen's safe area.
@@ -38,7 +41,10 @@ struct SettingsScreen: View {
                 // "Account" billing/plan only exists with the marketplace;
                 // nothing to show while it's gated off.
                 sectionHeader("Account")
-                link(.lock, "Security", "Password and account access") {
+                link(.circleUser, "General", "Email, sign-in and account deletion") {
+                    GeneralSettingsScreen()
+                }
+                link(.lock, "Security", "Change your password") {
                     SecuritySettingsScreen()
                 }
                 link(.bell, "Notifications", "Choose what you hear about") {
@@ -47,12 +53,22 @@ struct SettingsScreen: View {
                 link(.userX, "Privacy", "Collab map and blocked accounts") {
                     BlockedAccountsScreen()
                 }
-                link(.download, "Offline Play", "Songs on this device and storage") {
-                    DownloadsSettingsScreen()
+
+                sectionHeader("Preferences")
+                link(.slidersHorizontal, "App Preferences", "Theme and distance") {
+                    AppPreferencesScreen()
+                }
+                link(.play, "Playback", "Autoplay, previews and videos") {
+                    PlaybackSettingsScreen()
+                }
+                if showsOfflinePlay {
+                    link(.download, "Offline Play", "Songs on this device and storage") {
+                        DownloadsSettingsScreen()
+                    }
                 }
 
                 sectionHeader("Support")
-                link(.info, "About", "App preferences, help and legal") {
+                link(.info, "About", "Help, contact and legal") {
                     AboutSettingsScreen()
                 }
 
@@ -68,6 +84,9 @@ struct SettingsScreen: View {
         // exposed, parking the content visibly lower. No overflow → no scroll.
         .scrollBounceBehavior(.basedOnSize)
         .appNavBar(title: "Settings") { dismiss() }
+        .onAppear {
+            showsOfflinePlay = FeatureFlags.offlineSaving || !dependencies.downloadStore.entries.isEmpty
+        }
     }
 }
 
@@ -173,23 +192,28 @@ struct SettingsProfileScreen: View {
     @Environment(SocialStore.self) private var socialStore
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel = ProfileScreenViewModel()
+    /// The band title ("Profile" from Settings; "Edit profile" elsewhere).
+    var title = "Profile"
+    /// Focus the Location field on arrival (Explore's "Add your city").
+    var focusesLocation = false
 
     private var userId: String? { dependencies.supabaseService.currentUserId }
 
     var body: some View {
         Group {
             if let userId, viewModel.loadingState == .loaded {
-                EditProfileScreen(viewModel: viewModel, userId: userId, title: "Profile")
+                EditProfileScreen(viewModel: viewModel, userId: userId, title: title,
+                                  focusesLocation: focusesLocation)
             } else if case .error = viewModel.loadingState {
                 LoadErrorView(message: "Couldn't load your profile.") {
                     Task { await load() }
                 }
                 .frame(maxHeight: .infinity)
-                .appNavBar(title: "Profile") { dismiss() }
+                .appNavBar(title: title) { dismiss() }
             } else {
                 SkeletonRows(count: 4, thumb: .rounded(size: 48, radius: Radius.card))
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .appNavBar(title: "Profile") { dismiss() }
+                    .appNavBar(title: title) { dismiss() }
             }
         }
         .task { await load() }
@@ -204,15 +228,15 @@ struct SettingsProfileScreen: View {
 
 // MARK: - Security
 
-/// Settings → Security: account details + sign-in methods, the change / set
-/// password form, and the danger zone (account deletion).
-struct SecuritySettingsScreen: View {
+/// Settings → General: account details + sign-in methods, and the danger zone
+/// (account deletion).
+struct GeneralSettingsScreen: View {
     @Environment(Dependencies.self) private var dependencies
     @State private var methods: SignInMethods?
     @State private var showDeleteSheet = false
 
     var body: some View {
-        SettingsSectionPage(title: "Security") {
+        SettingsSectionPage(title: "General") {
             SettingsGroup(title: "Account") {
                 SettingsRow(icon: .mail, title: "Email") {
                     SettingsRowValue(text: dependencies.authManager.currentEmail ?? "–")
@@ -232,12 +256,6 @@ struct SecuritySettingsScreen: View {
                             .frame(width: 96, height: 12)
                             .shimmering()
                     }
-                }
-            }
-
-            if let methods {
-                PasswordForm(hasPassword: methods.hasPassword) {
-                    Task { await loadMethods() }
                 }
             }
 
@@ -267,7 +285,7 @@ struct SecuritySettingsScreen: View {
                 }
             }
         }
-        .task { await loadMethods() }
+        .task { methods = await dependencies.loadSignInMethods() }
         .sheet(isPresented: $showDeleteSheet) {
             DeleteAccountSheet(requiresPassword: methods?.hasPassword ?? dependencies.authManager.hasPasswordIdentity)
                 // FIXED detent — keyboarded sheets must not self-size
@@ -277,20 +295,46 @@ struct SecuritySettingsScreen: View {
         }
     }
 
-    private func loadMethods() async {
-        if let fresh = try? await dependencies.supabaseService.signInMethods() {
-            methods = fresh
-        } else if methods == nil {
-            // Offline: fall back to the cached session's identities.
-            methods = SignInMethods(hasPassword: dependencies.authManager.hasPasswordIdentity, providers: [])
-        }
-    }
-
     /// "Email, Google, Apple" — the password first, then providers by name.
     private static func describe(_ methods: SignInMethods) -> String {
         var names: [String] = methods.hasPassword ? ["Email"] : []
         names += methods.providers.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return names.isEmpty ? "–" : names.joined(separator: ", ")
+    }
+}
+
+/// Settings → Security: the change / set password form.
+struct SecuritySettingsScreen: View {
+    @Environment(Dependencies.self) private var dependencies
+    @State private var methods: SignInMethods?
+
+    var body: some View {
+        SettingsSectionPage(title: "Security") {
+            if let methods {
+                PasswordForm(hasPassword: methods.hasPassword) {
+                    Task { self.methods = await dependencies.loadSignInMethods() }
+                }
+            } else {
+                // Change or set a password? Not known until this answers.
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(0 ..< 3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.vSkeleton)
+                            .frame(height: 48)
+                    }
+                }
+                .shimmering()
+            }
+        }
+        .task { methods = await dependencies.loadSignInMethods() }
+    }
+}
+
+private extension Dependencies {
+    /// How this account signs in; offline, the cached session's answer.
+    func loadSignInMethods() async -> SignInMethods {
+        if let fresh = try? await supabaseService.signInMethods() { return fresh }
+        return SignInMethods(hasPassword: authManager.hasPasswordIdentity, providers: [])
     }
 }
 
@@ -424,34 +468,19 @@ private struct PasswordInput: View {
     }
 }
 
-// MARK: - About
+// MARK: - App Preferences
 
-/// Settings → About: appearance + app preferences, then support & legal.
-struct AboutSettingsScreen: View {
-    @Environment(\.openURL) private var openURL
+/// Settings → App Preferences: appearance + units.
+struct AppPreferencesScreen: View {
     @AppStorage(SettingsKeys.visualizerLowPower) private var visualizerLowPower = false
     /// Theme choice — applied app-wide at the root (`AppView.appAppearance()`).
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage(SettingsKeys.distanceUnit) private var distanceUnit: DistanceUnit = .deviceDefault
-    @AppStorage(SettingsKeys.coversOnly) private var coversOnly = false
-
-    /// The only way out of the app from Settings — support/account email.
-    private static let supportEmail = URL(string: "mailto:management@volspire.com")!
 
     var body: some View {
-        SettingsSectionPage(title: "About") {
+        SettingsSectionPage(title: "App Preferences") {
             SettingsGroup(title: "Appearance") {
                 themeRow
-                SettingsDivider()
-                SettingsRow(
-                    icon: .image,
-                    title: "Covers only",
-                    caption: "Show cover art instead of videos in the player"
-                ) {
-                    Toggle("", isOn: $coversOnly)
-                        .labelsHidden()
-                        .toggleStyle(.ink)
-                }
                 if FeatureFlags.visualizer {
                     SettingsDivider()
                     SettingsRow(
@@ -469,7 +498,81 @@ struct AboutSettingsScreen: View {
             SettingsGroup(title: "Units") {
                 distanceRow
             }
+        }
+    }
 
+    /// Theme: a settings row with a compact icon switch on the right —
+    /// System / Light / Dark, all visible, one tap to change.
+    private var themeRow: some View {
+        SettingsRow(icon: .palette, title: "Theme", caption: "System follows your device setting") {
+            CompactSwitch(selection: $appearance, options: [
+                .init(value: .system, icon: .monitor, label: "System"),
+                .init(value: .light, icon: .sun, label: "Light"),
+                .init(value: .dark, icon: .moon, label: "Dark"),
+            ])
+        }
+    }
+
+    /// Distance units for the Collab map — the same switch, as km / mi.
+    private var distanceRow: some View {
+        SettingsRow(icon: .mapPin, title: "Distance", caption: "How far away nearby artists are shown") {
+            CompactSwitch(selection: $distanceUnit, options: [
+                .init(value: .metric, title: "km", label: "Kilometers"),
+                .init(value: .imperial, title: "mi", label: "Miles"),
+            ])
+        }
+    }
+}
+
+// MARK: - Playback
+
+/// Settings → Playback: what plays by itself, and how videos show.
+struct PlaybackSettingsScreen: View {
+    @AppStorage(SettingsKeys.autoplayNext) private var autoplayNext = true
+    @AppStorage(SettingsKeys.autoplayPreviews) private var autoplayPreviews = true
+    @AppStorage(SettingsKeys.previewsOnCellular) private var previewsOnCellular = true
+    @AppStorage(SettingsKeys.coversOnly) private var coversOnly = false
+
+    var body: some View {
+        SettingsSectionPage(title: "Playback") {
+            SettingsGroup(title: "Autoplay") {
+                row(.skipForward, "Autoplay next track", "Keep going when a track ends", $autoplayNext)
+                SettingsDivider()
+                row(.video, "Autoplay previews", "Play videos as you browse Explore and profiles", $autoplayPreviews)
+                SettingsDivider()
+                row(.radio, "Previews on mobile data", "Turn off for Wi-Fi only", $previewsOnCellular)
+                    .disabled(!autoplayPreviews)
+                    .opacity(autoplayPreviews ? 1 : 0.4)
+            }
+
+            SettingsGroup(title: "Player") {
+                row(.image, "Covers only", "Show cover art instead of videos in the player", $coversOnly)
+            }
+        }
+    }
+
+    private func row(_ icon: LucideIcon.Name, _ title: String, _ caption: String, _ isOn: Binding<Bool>) -> some View {
+        SettingsRow(icon: icon, title: title, caption: caption) {
+            // No label here: the ink style would draw it beside the switch.
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.ink)
+                .accessibilityLabel(title)
+        }
+    }
+}
+
+// MARK: - About
+
+/// Settings → About: support & legal.
+struct AboutSettingsScreen: View {
+    @Environment(\.openURL) private var openURL
+
+    /// The only way out of the app from Settings — support/account email.
+    private static let supportEmail = URL(string: "mailto:management@volspire.com")!
+
+    var body: some View {
+        SettingsSectionPage(title: "About") {
             SettingsGroup(title: "Support & legal") {
                 NavigationLink { HelpCenterScreen() } label: {
                     SettingsRow(icon: .lifeBuoy, title: "Help Center", caption: "FAQs, copyright & safety") {
@@ -499,28 +602,6 @@ struct AboutSettingsScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
-    }
-
-    /// Theme: a settings row with a compact icon switch on the right —
-    /// System / Light / Dark, all visible, one tap to change.
-    private var themeRow: some View {
-        SettingsRow(icon: .palette, title: "Theme", caption: "System follows your device setting") {
-            CompactSwitch(selection: $appearance, options: [
-                .init(value: .system, icon: .monitor, label: "System"),
-                .init(value: .light, icon: .sun, label: "Light"),
-                .init(value: .dark, icon: .moon, label: "Dark"),
-            ])
-        }
-    }
-
-    /// Distance units for the Collab map — the same switch, as km / mi.
-    private var distanceRow: some View {
-        SettingsRow(icon: .mapPin, title: "Distance", caption: "How far away nearby artists are shown") {
-            CompactSwitch(selection: $distanceUnit, options: [
-                .init(value: .metric, title: "km", label: "Kilometers"),
-                .init(value: .imperial, title: "mi", label: "Miles"),
-            ])
         }
     }
 }

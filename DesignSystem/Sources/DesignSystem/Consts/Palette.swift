@@ -31,14 +31,14 @@ public extension Color {
 
     static let iconSecondary: Color = .graySecondary
 
-    static let textAccent: Color = .brand
+    static let textAccent: Color = .vAccentText
     static let brand: Color = .init("Brand", bundle: .module)
     static let graySecondary: Color = .init("GraySecondary", bundle: .module)
 }
 
 public extension LinearGradient {
     /// The accent as a `ShapeStyle` for send buttons and "already on" states.
-    /// Now a SOLID #006BFC (`Color.vAccent`) — kept as a one-color gradient so
+    /// Now a SOLID #7C389F (`Color.vAccent`) — kept as a one-color gradient so
     /// every `LinearGradient.sendAccent` call site compiles unchanged.
     static let sendAccent = LinearGradient(
         colors: [Color.vAccent, Color.vAccent],

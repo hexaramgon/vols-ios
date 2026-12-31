@@ -40,6 +40,13 @@ enum Route: Hashable, Equatable {
     /// (not NavigationLinks) so a Profile tab re-tap pops them like any page.
     case analytics
     case network
+    /// A curated meetup's page (Supabase `get_meetups` via `MeetupsModel`).
+    case meetup(_ meetupId: String)
+    /// A meetup's host panel: who's going, remove / allow back.
+    case meetupAttendees(_ meetupId: String, title: String)
+    /// Your profile's edit form, self-loading (Settings' Profile page);
+    /// `focusLocation` opens it on the Location field ("Add your city").
+    case editProfile(focusLocation: Bool = false)
 }
 
 @MainActor
@@ -152,6 +159,18 @@ class Router {
         push(Route.conversation(conversation))
     }
 
+    func navigateToEditProfile(focusLocation: Bool = false) {
+        push(Route.editProfile(focusLocation: focusLocation))
+    }
+
+    func navigateToMeetup(_ meetupId: String) {
+        push(Route.meetup(meetupId))
+    }
+
+    func navigateToMeetupAttendees(_ meetupId: String, title: String) {
+        push(Route.meetupAttendees(meetupId, title: title))
+    }
+
     func navigateToMessageCategory(title: String, bucket: MessageBucket) {
         push(Route.messageCategory(title: title, bucket: bucket))
     }
@@ -247,6 +266,9 @@ extension Route {
         case let .release(releaseId, _, _): "release:\(releaseId.lowercased())"
         case .analytics: "analytics"
         case .network: "network"
+        case let .meetup(meetupId): "meetup:\(meetupId)"
+        case let .meetupAttendees(meetupId, _): "meetup-attendees:\(meetupId)"
+        case .editProfile: "edit-profile"
         case .mediaList, .search: nil
         }
     }
@@ -274,6 +296,9 @@ extension Route {
         case .release: "release"
         case .analytics: "analytics"
         case .network: "network"
+        case .meetup: "meetup"
+        case .meetupAttendees: "meetup_attendees"
+        case .editProfile: "edit_profile"
         }
     }
 
@@ -291,6 +316,8 @@ extension Route {
         case let .marketplacePack(pack): pack.packId
         case let .packAnalytics(packId, _, _): packId
         case let .listingAnalytics(listingId, _, _): listingId
+        case let .meetup(meetupId): meetupId
+        case let .meetupAttendees(meetupId, _): meetupId
         default: nil
         }
     }
