@@ -6,8 +6,9 @@
 //  a portfolio, one scroll of sections instead of tabs. Each title carries
 //  its count. (Followers and the "open to collab" stamp live in the hero.)
 //
-//    Collab requests  their open collab posts as cards (swipe when there are
-//                     several); + New on your own, or a prompt when empty
+//    Collab requests  their open collab posts, as the board's own cards
+//                     (ListingPostCard); + New on your own, or a prompt
+//                     when empty
 //    Selected work    releases rail, then the tracks as TikTok's search
 //                     grid: two tight columns of square cards; the one
 //                     nearest the middle plays, with sound (muted while a track plays);
@@ -117,7 +118,8 @@ struct ProfilePortfolio: View {
     // MARK: - Collab requests
 
     private var collabRequests: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // The cards bring their own space above.
+        VStack(alignment: .leading, spacing: openListings.isEmpty ? 12 : 0) {
             sectionHeader("Collab requests", count: openListings.count) {
                 if isOwnProfile {
                     pillButton("New", label: "New collab request") { openNewPost("listing") }
@@ -129,86 +131,15 @@ struct ProfilePortfolio: View {
                     .foregroundStyle(Color.vText3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, pad)
-            } else if openListings.count == 1, let only = openListings.first {
-                requestCard(only)
-                    .padding(.horizontal, pad)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(openListings) { listing in
-                            requestCard(listing)
-                                .frame(width: 286)
-                                .settlesOnScroll()
-                        }
+                VStack(spacing: 0) {
+                    ForEach(Array(openListings.enumerated()), id: \.element.id) { i, listing in
+                        ListingPostCard(listing: listing, respondInSheet: true, horizontalInset: pad,
+                                        showsDivider: i < openListings.count - 1)
                     }
-                    .padding(.horizontal, pad)
                 }
             }
         }
-    }
-
-    /// One open collab post: what they're looking for, the ask, and how it's
-    /// going. Tap: the post (respond there).
-    private func requestCard(_ listing: ApiListing) -> some View {
-        let responses = listing.responseCount ?? 0
-        let age = MessageTime.ago(MessageTime.parse(listing.createdAt))
-        return Button { router.navigateToCollabListing(listing) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    LucideIcon(listing.categoryIcon, .md)
-                        .foregroundStyle(Color.vOnColor)
-                        .frame(width: 36, height: 36)
-                        .background(Color.vAccent, in: Circle())
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Looking for")
-                            .font(.appCaption)
-                            .foregroundStyle(Color.vText3)
-                        Text(listing.categoryLabel)
-                            .font(.appFootnoteSemibold)
-                            .foregroundStyle(Color.vText)
-                    }
-                    Spacer(minLength: 0)
-                    if !age.isEmpty {
-                        Text(age)
-                            .font(.appCaption)
-                            .foregroundStyle(Color.vText3)
-                    }
-                }
-                Text(listing.title)
-                    .font(.appSubheadlineSemibold)
-                    .foregroundStyle(Color.vText)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                if let description = listing.description, !description.isEmpty {
-                    Text(description)
-                        .font(.appFootnote)
-                        .foregroundStyle(Color.vText2)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: 4) {
-                    LucideIcon(.messageCircle, .xs)
-                    Text(responses == 0 ? "No responses yet"
-                         : "\(responses) \(responses == 1 ? "response" : "responses")")
-                    Spacer(minLength: 0)
-                    Text(isOwnProfile ? "View" : "Respond")
-                        .font(.appFootnoteSemibold)
-                        .foregroundStyle(Color.vText)
-                    LucideIcon(.chevronRight, .xs)
-                        .foregroundStyle(Color.vText)
-                }
-                .font(.appCaption)
-                .foregroundStyle(Color.vText3)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
-            .background(Color.vSurface, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
-        }
-        .buttonStyle(CardPress())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the collab request")
     }
 
     // MARK: - Selected work
