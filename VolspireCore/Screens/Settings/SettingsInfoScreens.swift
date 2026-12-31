@@ -651,7 +651,7 @@ extension SettingsDoc {
 
             • Access: request a copy of the personal information we hold about you
             • Correction: request that we correct inaccurate or incomplete information
-            • Deletion: delete your account at any time in the app (Settings → Manage account → Delete account) or on the web (Settings → Account) — your personal account information is removed or anonymized as described in Section 7. You may also email privacy@volspire.com to request account deletion or removal of uploaded content
+            • Deletion: delete your account at any time in the app (Settings → General → Delete account) or on the web (Settings → Account) — your personal account information is removed or anonymized as described in Section 7. You may also email privacy@volspire.com to request account deletion or removal of uploaded content
             • Portability: request your data in a portable format
             • Opt-out of sale: we do not sell your personal information, so there is nothing to opt out of
 
