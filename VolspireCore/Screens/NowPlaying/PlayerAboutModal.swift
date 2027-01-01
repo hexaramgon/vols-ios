@@ -69,7 +69,7 @@ struct PlayerAboutModal: View {
         VStack(alignment: .leading, spacing: 0) {
             // Cover-led header: the album art anchors the card to the player.
             HStack(alignment: .center, spacing: 12) {
-                ArtworkView(payload.artwork, cornerRadius: 10)
+                ArtworkView(payload.artwork, cornerRadius: 10, side: 44)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)

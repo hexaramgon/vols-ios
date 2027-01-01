@@ -275,7 +275,7 @@ struct MeetupDetailScreen: View {
             HStack(spacing: 12) {
                 Group {
                     if let cover = item.coverURL {
-                        ArtworkView(.webImage(cover), cornerRadius: Radius.tile)
+                        ArtworkView(.webImage(cover), cornerRadius: Radius.tile, side: 48)
                     } else {
                         LucideIcon(.fileAudio, .md)
                             .foregroundStyle(Color.vText2)

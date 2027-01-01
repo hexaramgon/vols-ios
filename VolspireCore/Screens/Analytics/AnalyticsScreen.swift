@@ -113,7 +113,7 @@ private extension AnalyticsScreen {
         // 44pt cover (radius 8), folder-file-row type (title over the
         // tertiary stats line), 14pt gaps.
         return HStack(spacing: 14) {
-            ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: 8)
+            ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: 8, side: 44)
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 // Folder file rows' pair (AppFont.fileTitle / fileSubtitle).

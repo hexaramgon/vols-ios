@@ -305,7 +305,9 @@ struct ProfileScreen: View {
                     .frame(minHeight: tabContentMinHeight, alignment: .top)
                 }
             }
+            .previewPageContent()
         }
+        .previewPage()
         // Arrived from the start (no entrance) when the skeleton was showing.
         .environment(\.blurArrived, !FeatureFlags.collabFirst || portfolioArrived || skeletonShown)
         .onAppear { portfolioArrived = true }
@@ -413,21 +415,20 @@ private extension ProfileScreen {
         ]
     }
 
-    /// Loads the core profile, then the hero colours + secondary tabs concurrently.
+    /// Loads the core profile and the secondary tabs concurrently.
     /// Shared by `.task` and the error-state retry.
     func loadEverything() async {
         // The secondary tabs need only the user id, so fetch them concurrently with
         // the core profile rather than waterfalling behind it — an available profile
         // (the common case) now paints in max(RTT) instead of profile-RTT + tab-RTT.
-        // Hero colours genuinely depend on the loaded profile's images, so they run
-        // after it. For a blocked/suspended subject these tab fetches just resolve to
+        // (The hero no longer uses the banner's colours, so `loadHeroColors` isn't
+        // called: it downloaded the full banner for nothing.) For a blocked/suspended subject these tab fetches just resolve to
         // an empty tombstone and no tabs render (guarded below).
         async let credited: Void = viewModel.loadCreditedTracks(userId: resolvedUserId)
         async let packs: Void = viewModel.loadPacks(userId: resolvedUserId)
         async let listings: Void = viewModel.loadUserListings(userId: resolvedUserId)
 
         await viewModel.loadProfile(userId: resolvedUserId)
-        await viewModel.loadHeroColors()
         _ = await (credited, packs, listings)
 
         guard !(viewModel.isUnavailable && !isOwnProfile) else { return }

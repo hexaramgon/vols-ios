@@ -41,7 +41,7 @@ public struct AvatarView: View {
                     // Shimmering grey while the image loads — never a blank
                     // hole in the layout.
                     .placeholder { Circle().fill(fill).shimmering() }
-                    .downsampled(to: size)
+                    .downsampled(to: Self.decodeSide(size))
                     .resizable()
                     .scaledToFill()
             } else if let letter = name?.first {
@@ -56,6 +56,13 @@ public struct AvatarView: View {
         .frame(width: size, height: size)
         .background(fill)
         .clipShape(Circle())
+    }
+
+    /// The size the photo is decoded at: the next step up from `size`, so the
+    /// app's fifteen or so avatar sizes share a few copies instead of each
+    /// making its own. Close enough together that it looks the same.
+    private static func decodeSide(_ size: CGFloat) -> CGFloat {
+        [24, 32, 40, 56, 80, 120].first { $0 >= size } ?? size
     }
 
     private static let fallbackFill = Color.vSurface

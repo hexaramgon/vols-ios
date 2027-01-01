@@ -9,6 +9,7 @@
 //
 
 import Kingfisher
+import SharedUtilities
 import SwiftUI
 
 public extension KFImage {
@@ -22,7 +23,7 @@ public extension KFImage {
     /// at the call site instead so nothing stretches.
     func downsampled(to side: CGFloat, fade: TimeInterval = 0.25) -> KFImage {
         let px = max(1, side) * UIScreen.displayScale
-        let base = setProcessor(DownsamplingImageProcessor(size: CGSize(width: px, height: px)))
+        let base = setProcessor(ThumbnailProcessor(pixels: px))
             .cacheOriginalImage()
         // fade <= 0 must mean NO transition at all — `.fade(duration: 0)` still
         // configures a transition, which can animate the swap.
@@ -32,12 +33,17 @@ public extension KFImage {
     /// Warms the cache with exactly the copy `downsampled(to: side)` asks for.
     /// A bare `ImagePrefetcher(urls:)` would put full-size decodes (~4MB per
     /// 1024px cover) in the memory cache and evict the small ones lists use.
-    static func prefetchDownsampled(_ urls: [URL], side: CGFloat) {
+    ///
+    /// `decoded`: into memory and ready to draw, for one that's about to come
+    /// on screen — otherwise a copy on disk is still decoded as it appears, on
+    /// the main thread.
+    static func prefetchDownsampled(_ urls: [URL], side: CGFloat, decoded: Bool = false) {
         guard !urls.isEmpty else { return }
         let px = max(1, side) * UIScreen.displayScale
-        ImagePrefetcher(
-            urls: urls,
-            options: [.processor(DownsamplingImageProcessor(size: CGSize(width: px, height: px))), .cacheOriginalImage]
-        ).start()
+        var options: KingfisherOptionsInfo = [
+            .processor(ThumbnailProcessor(pixels: px)), .cacheOriginalImage
+        ]
+        if decoded { options += [.alsoPrefetchToMemory, .backgroundDecode] }
+        ImagePrefetcher(urls: urls, options: options).start()
     }
 }

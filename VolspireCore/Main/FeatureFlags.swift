@@ -60,6 +60,11 @@ enum FeatureFlags {
     /// Workspace tab are hidden, not deleted: false = the old layout.
     static let collabFirst = true
 
+    /// Test (2026-12-31): the Messages tab's title is a dropdown that switches
+    /// the page to Workspace and back (InboxTab); the choice lasts until the
+    /// app is closed. false = plain Messages.
+    static let messagesWorkspaceMenu = true
+
     /// The full player's Add to playlist + Save (bookmark) column and its
     /// Queue button (2026-12-16: hidden, not removed). Hidden, they keep their
     /// slots — invisible and untappable — so nothing else in the player moves.

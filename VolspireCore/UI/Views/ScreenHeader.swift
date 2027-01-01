@@ -12,6 +12,18 @@
 import DesignSystem
 import SwiftUI
 
+/// Pages a tab can switch between from its header's title: the title gets an
+/// arrow, and a tap on it opens the list.
+struct ScreenHeaderMenu {
+    struct Item: Hashable {
+        let title: String
+        let icon: LucideIcon.Name
+    }
+
+    let items: [Item]
+    let onSelect: (_ title: String) -> Void
+}
+
 struct ScreenHeader<Trailing: View>: View {
     let title: String
     /// With a subtitle it's the Explore / Collab Board header instead: the
@@ -19,13 +31,17 @@ struct ScreenHeader<Trailing: View>: View {
     /// with an icon), actions at the trailing edge.
     var subtitle: String?
     var subtitleIcon: LucideIcon.Name?
+    /// Only with a subtitle.
+    var titleMenu: ScreenHeaderMenu?
     @ViewBuilder let trailing: () -> Trailing
 
     init(_ title: String, subtitle: String? = nil, subtitleIcon: LucideIcon.Name? = nil,
+         titleMenu: ScreenHeaderMenu? = nil,
          @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
         self.title = title
         self.subtitle = subtitle
         self.subtitleIcon = subtitleIcon
+        self.titleMenu = titleMenu
         self.trailing = trailing
     }
 
@@ -33,21 +49,24 @@ struct ScreenHeader<Trailing: View>: View {
         if let subtitle {
             // ExploreHeaderBand's brand row, the same type and spacing.
             HStack(spacing: 2) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.appTitle3Bold)
-                        .foregroundStyle(Color.vText)
-                    HStack(spacing: 4) {
-                        if let subtitleIcon { LucideIcon(subtitleIcon, .xs) }
-                        Text(subtitle)
+                if let titleMenu {
+                    Menu {
+                        Picker("Show", selection: Binding(get: { title }, set: { titleMenu.onSelect($0) })) {
+                            ForEach(titleMenu.items, id: \.title) { item in
+                                Label { Text(item.title) } icon: { Image(lucide: item.icon) }
+                            }
+                        }
+                    } label: {
+                        titleBlock(subtitle).contentShape(.rect)
                     }
-                    .font(.appCaptionMedium)
-                    .foregroundStyle(Color.vText3)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(title)
+                    .accessibilityHint("Switches to another page")
+                } else {
+                    titleBlock(subtitle)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .padding(.vertical, 4)
-                .padding(.leading, 9)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) { trailing() }
@@ -59,6 +78,25 @@ struct ScreenHeader<Trailing: View>: View {
         } else {
             centredHeader
         }
+    }
+
+    private func titleBlock(_ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.appTitle3Bold)
+                if titleMenu != nil { LucideIcon(.chevronDown, .md) }
+            }
+            .foregroundStyle(Color.vText)
+            HStack(spacing: 4) {
+                if let subtitleIcon { LucideIcon(subtitleIcon, .xs) }
+                Text(subtitle)
+            }
+            .font(.appCaptionMedium)
+            .foregroundStyle(Color.vText3)
+        }
+        .padding(.vertical, 4)
+        .padding(.leading, 9)
     }
 
     private var centredHeader: some View {
@@ -91,11 +129,12 @@ extension View {
         _ title: String,
         subtitle: String? = nil,
         subtitleIcon: LucideIcon.Name? = nil,
+        titleMenu: ScreenHeaderMenu? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) -> some View {
         scrollEdgeEffectStyle(.soft, for: .top)
             .safeAreaBar(edge: .top, spacing: 0) {
-                ScreenHeader(title, subtitle: subtitle, subtitleIcon: subtitleIcon, trailing: trailing)
+                ScreenHeader(title, subtitle: subtitle, subtitleIcon: subtitleIcon, titleMenu: titleMenu, trailing: trailing)
             }
     }
 }

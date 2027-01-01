@@ -35,11 +35,12 @@ struct CompactNowPlaying: View {
 
 private extension CompactNowPlaying {
     /// The cover fades with the mini bar on expand / collapse.
-    func artwork(cornerRadius: CGFloat) -> some View {
+    func artwork(cornerRadius: CGFloat, side: CGFloat) -> some View {
         ArtworkView(
             model.display.artwork,
             cornerRadius: cornerRadius,
-            background: Color(.systemGray4)
+            background: Color(.systemGray4),
+            side: side
         )
     }
 
@@ -52,7 +53,7 @@ private extension CompactNowPlaying {
         HStack(spacing: 0) {
             // 7pt clear of the capsule's top and bottom at any height (42 in
             // the usual 56pt bar).
-            artwork(cornerRadius: 8) // softer, to sit in the glass capsule
+            artwork(cornerRadius: 8, side: height - 14) // softer, to sit in the glass capsule
                 .frame(width: height - 14, height: height - 14)
             VStack(spacing: 0) {
                 let title = model.display.title

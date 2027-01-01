@@ -419,6 +419,10 @@ struct UploadPreparingCard: View {
                 .padding(.horizontal, 20)
             }
             .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            // Nothing to tap here — and a portrait clip's still is far taller
+            // than the card: clipped from view, it still caught the taps meant
+            // for the header's X and the Library / Files switch above.
+            .allowsHitTesting(false)
             // On the dark wash — same pinned look as the video preview.
             .alwaysDark()
             .accessibilityElement(children: .ignore)

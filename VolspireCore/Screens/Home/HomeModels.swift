@@ -23,6 +23,9 @@ struct HomeTrack: Identifiable, Hashable {
     var lookingForCollab: Bool = false
     /// ISO upload time (Spotlight's "N plays · 3d").
     var createdAt: String? = nil
+    /// Its media's width ÷ height: a video's own shape, else the square
+    /// cover. Filled in for Explore's fresh tracks (FeedStore.shaped).
+    var shape: CGFloat = 1
 
     /// "Track" / "Short Track" / "Snippet" — the web's duration buckets
     /// (> 2:00 track, < 0:30 snippet, else short track).

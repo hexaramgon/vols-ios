@@ -198,6 +198,8 @@ public struct ApiProfileTrack: Codable, Sendable, Identifiable {
     public let visibility: String?
     /// Upload time — Home's Spotlight sorts by it ("N plays · 3d").
     public let createdAt: String?
+    /// A video's width ÷ height, if it was uploaded with it.
+    public let aspectRatio: Double?
 }
 
 /// A track owned by another artist where this profile's user is credited

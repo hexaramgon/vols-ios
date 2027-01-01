@@ -51,6 +51,9 @@ final class WorkspaceStore {
     /// Packs linked into each loaded folder (references, not files) —
     /// fetched alongside its files.
     private var packsByFolder: [String: [ApiFolderPack]] = [:]
+    /// Each opened folder's public link as last seen (nil inside = it has
+    /// none), so reopening one doesn't wait to ask again.
+    @ObservationIgnored private var shareLinks: [String: ApiFolderShareLink?] = [:]
 
     /// Activity grouped per collaborator for the stories-style rail.
     var activityGroups: [WorkspaceActivityGroup] {
@@ -79,6 +82,7 @@ final class WorkspaceStore {
     // MARK: In-flight guards
 
     private var foldersTask: Task<Void, Never>?
+    private var activityTask: Task<Void, Never>?
     private var fileTasks: [String: Task<Void, Never>] = [:]
 
     init(service: SupabaseService, storage: StorageService) {
@@ -89,9 +93,12 @@ final class WorkspaceStore {
     func resetForSignOut() {
         foldersTask?.cancel()
         foldersTask = nil
+        activityTask?.cancel()
+        activityTask = nil
         for task in fileTasks.values { task.cancel() }
         fileTasks = [:]
         packsByFolder = [:]
+        shareLinks = [:]
         folders = []
         foldersLoaded = false
         foldersFailed = false
@@ -106,6 +113,8 @@ final class WorkspaceStore {
     func loadFoldersIfNeeded() async {
         if let foldersTask { return await foldersTask.value }
         guard !foldersLoaded else { return }
+        // Alongside, not awaited: a folder page only needs the list.
+        activityTask = Task { await fetchActivity() }
         let task = Task {
             // Stale-first: the last folder list (even past its TTL) paints at
             // once instead of the skeleton; fetchFolders swaps fresh in place.
@@ -125,13 +134,12 @@ final class WorkspaceStore {
     /// refresh), then refetch in place — no skeleton churn.
     func refreshFolders() async {
         await service.invalidateHomeCaches()
+        async let activity: Void = fetchActivity()
         await fetchFolders()
+        await activity
     }
 
     private func fetchFolders() async {
-        // The web's limit (useWorkspaceActivity): the RPC is already scoped to
-        // the past month; the rail and the overview timeline group client-side.
-        async let activity = service.getWorkspaceActivity(limit: 50)
         do {
             folders = try await service.getUserFolders()
             foldersLoaded = true
@@ -140,8 +148,13 @@ final class WorkspaceStore {
             debugLog("[WorkspaceStore] folders load failed: \(error)")
             foldersFailed = folders.isEmpty
         }
+    }
+
+    private func fetchActivity() async {
         do {
-            workspaceActivity = try await activity
+            // The web's limit (useWorkspaceActivity): the RPC is already scoped to
+            // the past month; the rail and the overview timeline group client-side.
+            workspaceActivity = try await service.getWorkspaceActivity(limit: 50)
             activityLoaded = true
         } catch {
             debugLog("[WorkspaceStore] activity load failed: \(error)")
@@ -179,6 +192,7 @@ final class WorkspaceStore {
             try await service.deleteFolder(folderId: folderId)
             filesByFolder[key(folderId)] = nil
             fileLoadStates[key(folderId)] = nil
+            shareLinks[key(folderId)] = nil
         } catch {
             if let removed { folders.insert(removed, at: min(index ?? 0, folders.count)) }
             throw error
@@ -197,6 +211,16 @@ final class WorkspaceStore {
 
     func packs(in folderId: String) -> [ApiFolderPack] {
         packsByFolder[key(folderId)] ?? []
+    }
+
+    /// The folder's public link as last seen: nil = never looked, `.some(nil)`
+    /// = it has none.
+    func lastShareLink(_ folderId: String) -> ApiFolderShareLink?? {
+        shareLinks[key(folderId)]
+    }
+
+    func noteShareLink(_ link: ApiFolderShareLink?, folderId: String) {
+        shareLinks.updateValue(link, forKey: key(folderId))
     }
 
     func fileLoadState(_ folderId: String) -> LoadState {
@@ -222,8 +246,9 @@ final class WorkspaceStore {
     private func fetchFiles(folderId: String, initial: Bool) async {
         let k = key(folderId)
         do {
-            // Packs ride along; a failure there never fails the files.
-            async let packs = service.getFolderPacks(folderId: folderId)
+            // Packs ride along (while they're shown at all); a failure there
+            // never fails the files.
+            async let packs = FeatureFlags.marketplaceTab ? service.getFolderPacks(folderId: folderId) : []
             let rawFiles = try await service.getFolderFiles(folderId: folderId)
             if let packs = try? await packs { packsByFolder[k] = packs }
             // Resolve raw storage paths into usable URLs: private `files` get signed

@@ -842,7 +842,6 @@ private struct FeedCoverPager: View {
             } else if let palette = model.palette(for: id) {
                 // The track's own player background.
                 NowPlayingWash(colors: palette.colors, meshColors: palette.mesh)
-                    .onAppear { PerfProbe.shared.mark("feedPage.wash", model.meta(for: id)?.title ?? "?") } // PERF-PROBE (temporary)
                 pageTopEdge
             } else {
                 // Colours not extracted yet (a very fast swipe): the cover,
@@ -860,7 +859,6 @@ private struct FeedCoverPager: View {
                     // outran the colours.
                     .clipped()
                     .overlay(Color.black.opacity(0.35))
-                    .onAppear { PerfProbe.shared.mark("feedPage.BLURRED-COVER fallback", meta?.title ?? "?") } // PERF-PROBE (temporary)
                 pageTopEdge
             }
         }

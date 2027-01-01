@@ -10,9 +10,9 @@
 //                     (ListingPostCard); + New on your own, or a prompt
 //                     when empty
 //    Selected work    releases rail, then the tracks as TikTok's search
-//                     grid: two tight columns of square cards; the one
-//                     nearest the middle plays, with sound (muted while a track plays);
-//                     + Add on your own
+//                     grid: two tight columns of cards the shape of their
+//                     media, playing one at a time as you scroll, with sound
+//                     (muted while a track plays); + Add on your own
 //
 //  Parked for now, code kept: Credits (tracks they're credited on), Worked
 //  with (the artists behind those credits) and Just for you (your Artist
@@ -79,9 +79,9 @@ struct ProfilePortfolio: View {
             }
             selectedWork
                 .blurArrive(7)
-            // Under the grid: a closing card, tall enough that the last row
-            // of work scrolls past the preview line like every other row
-            // (TikTok's grid never ends; ours does — real content, not blank).
+            // Under the grid: a closing card, tall enough that the last of
+            // the work gets its preview turn like the rest (TikTok's grid
+            // never ends; ours does — real content, not blank).
             if !viewModel.tracks.isEmpty {
                 closingCard
                     .blurArrive(8)
@@ -100,6 +100,7 @@ struct ProfilePortfolio: View {
             let player = dependencies.mediaPlayer
             let autoplays = autoplays
             previews.startsWithSound = { PreviewSound.startsOn(autoplays: autoplays, mainPlayer: player) }
+            previews.isCovered = { [playerController] in playerController.coversScreen }
             previews.refreshSound()
             await previews.run(autoplays: autoplays)
         }
@@ -162,11 +163,16 @@ struct ProfilePortfolio: View {
                         .padding(.horizontal, pad)
                 }
             } else {
-                // Two columns of 4:5 covers (PreviewGrid); one plays at a
-                // time (PortfolioWorkCard).
-                PreviewColumns(items: viewModel.tracks, id: \.id, coordinator: previews) { _, track in
-                    PortfolioWorkCard(viewModel: viewModel, track: track, isOwnProfile: isOwnProfile,
-                                      coordinator: previews)
+                // Two columns of covers the shape of their media
+                // (PreviewGrid); one plays at a time (PortfolioWorkCard).
+                PreviewColumns(items: viewModel.tracks, id: \.id, shape: \.shape, cover: \.coverURL,
+                               coordinator: previews) { _, track in
+                    if viewModel.tracksShaped {
+                        PortfolioWorkCard(viewModel: viewModel, track: track, isOwnProfile: isOwnProfile,
+                                          coordinator: previews)
+                    } else {
+                        PreviewCardSkeleton(shape: track.shape)
+                    }
                 }
                 .padding(.horizontal, PreviewGrid.gutter)
             }
@@ -201,7 +207,7 @@ struct ProfilePortfolio: View {
     private func creditCard(_ track: CreditedTrack) -> some View {
         let activity = viewModel.mediaActivity(MediaID(track.id))
         return VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: Radius.card)
+            ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: Radius.card, side: 132)
                 .frame(width: 132, height: 132)
                 .playingCoverOverlay(active: activity != nil, playing: activity == .playing,
                                      cornerRadius: Radius.card)
@@ -311,8 +317,8 @@ struct ProfilePortfolio: View {
     // MARK: - Closing card
 
     /// The page's last word: yours → keep adding work; theirs → make
-    /// something together. Takes (at least) the room the grid's last card
-    /// needs to scroll past the preview line (PreviewCoordinator.endRoom).
+    /// something together. Takes (at least) the room the grid's last cards
+    /// need to get their preview turns (PreviewCoordinator.endRoom).
     private var closingCard: some View {
         // The grid's bottom spacing (32) + this page's own bottom inset sit
         // under the grid too.
@@ -375,9 +381,9 @@ struct ProfilePortfolio: View {
     }
 }
 
-/// One piece of work in the preview grid: a 4:5 cover; one card at a
-/// time plays, the turn passing left → right → down as you scroll and
-/// rotating when the page is still (PreviewCoordinator)
+/// One piece of work in the preview grid: its cover, the shape of its
+/// media; one card at a time plays, the turn passing down the page as you
+/// scroll and rotating when it's still (PreviewCoordinator)
 /// — a video track silently on a loop, an audio track's cover slowly pushing
 /// in. Its speaker button plays the preview WITH sound (pausing the main
 /// player); the main player starting mutes it again. Tapping the card itself
@@ -398,13 +404,7 @@ private struct PortfolioWorkCard: View {
     @Environment(\.isActiveRootTab) private var isActiveRootTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var onScreen = false
-    /// The card's last frame — kept OUT of observed state (it changes every
-    /// scroll frame); re-reported when the card reappears (back from a
-    /// pushed page), since no scroll means no geometry change.
-    @State private var lastFrame = FrameBox()
     @PreviewAutoplay private var autoplays
-
-    final class FrameBox { var value: CGRect? }
 
     private var hidden: Bool { isOwnProfile && track.visibility != .public }
     private var activity: MediaActivity? { viewModel.mediaActivity(MediaID(track.id)) }
@@ -416,18 +416,18 @@ private struct PortfolioWorkCard: View {
     private var showsVideo: Bool {
         previewing && track.hasVisual && (autoplays || sound)
     }
+    /// Loading ahead of its turn (muted audio has nothing to load for).
+    private var waiting: Bool {
+        !previewing && coordinator.upNext.contains(track.id) && onScreen && isActiveRootTab && activity == nil
+            && autoplays && (track.hasVisual || coordinator.soundOn)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: PreviewGrid.captionGap) {
             coverArea
             PreviewCardCaption(title: track.title, plays: track.streams)
         }
         .contentShape(.rect)
-        // Where the card is, for the one-at-a-time pick.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            lastFrame.value = frame
-            reportSpot()
-        }
         .onAppear {
             onScreen = true
             reportSpot()
@@ -437,7 +437,7 @@ private struct PortfolioWorkCard: View {
         .onChange(of: activity == nil) { _, _ in reportSpot() }
         .onDisappear {
             onScreen = false
-            coordinator.report(track.id, frame: nil)
+            reportSpot()
         }
         // Tap: the track in the main player, opened. Own work: hold for
         // Edit / Hide / Delete.
@@ -462,8 +462,7 @@ private struct PortfolioWorkCard: View {
 
     /// In the running for the one preview: on screen and not the player's track.
     private func reportSpot() {
-        let eligible = onScreen && activity == nil
-        coordinator.report(track.id, frame: eligible ? lastFrame.value : nil)
+        coordinator.report(track.id, available: onScreen && activity == nil)
     }
 
     private func openInPlayer() {
@@ -474,7 +473,7 @@ private struct PortfolioWorkCard: View {
     private var coverArea: some View {
         let activity = activity
         return Color.clear
-            .aspectRatio(PreviewGrid.aspect, contentMode: .fit)
+            .frame(height: PreviewGrid.coverHeight(track.shape))
             .overlay { coverArt }
             .overlay { preview }
             .playingCoverOverlay(active: activity != nil, playing: activity == .playing, cornerRadius: 0)
@@ -495,13 +494,14 @@ private struct PortfolioWorkCard: View {
 
     /// The cover, filling the card.
     private var cover: some View {
-        PreviewGridCover(url: track.coverURL)
+        PreviewGridCover(url: track.coverURL, shape: track.shape)
     }
 
     @ViewBuilder
     private var preview: some View {
         if let url = track.audioURL {
-            AutoplayPreview(url: url, hasVideo: track.hasVisual, active: showsVideo || sound, sound: sound)
+            AutoplayPreview(url: url, hasVideo: track.hasVisual, active: showsVideo || sound,
+                            sound: sound || (waiting && coordinator.soundOn), waiting: waiting)
         }
     }
 

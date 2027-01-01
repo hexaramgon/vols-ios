@@ -180,7 +180,7 @@ private struct EditCoverPreview: View {
             if let data = pickedData, let img = UIImage(data: data) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else if let url = savedURL {
-                ArtworkView(.webImage(url), cornerRadius: Radius.panel)
+                ArtworkView(.webImage(url), cornerRadius: Radius.panel, side: 104)
             } else {
                 ZStack {
                     Color.vField

@@ -260,6 +260,14 @@ public final class StorageService: Sendable {
         return await signUrl(bucket: .trackMedia, pathOrUrl: path).flatMap { URL(string: $0) }
     }
 
+    /// Signs a page of track media in one request, so each `playableURL` after
+    /// it answers from memory instead of making its own.
+    public func signTrackMedia(_ urls: [URL]) async {
+        let paths = urls.filter { $0.scheme == Self.trackMediaScheme }
+            .map { String($0.path.drop(while: { $0 == "/" })) }
+        _ = await signUrls(bucket: .trackMedia, paths: paths)
+    }
+
     // MARK: - Folder File URL Signing
 
     /// Signs folder file URLs:

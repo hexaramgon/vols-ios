@@ -154,6 +154,8 @@ struct RootTabView: View {
     /// A Workspace folder's files for New Pack ("Publish as pack").
     @State private var packPrefill: PackPrefill?
     @State private var selectedTab: TabBarItem = .launch
+    /// What the Messages tab shows: the inbox, or Workspace (InboxTab).
+    @State private var inboxPage: InboxPage = .messages
     @State private var tour = TourCenter.shared
     @State private var profileAvatarImage: Image?
     @State private var visitedTabs: Set<TabBarItem> = [.launch]
@@ -251,7 +253,7 @@ struct RootTabView: View {
             ZStack {
                 ForEach(contentTabs, id: \.self) { tab in
                     if visitedTabs.contains(tab) {
-                        tab.destinationView(router: router(for: tab))
+                        tab.destinationView(router: router(for: tab), inboxPage: $inboxPage)
                             .opacity(selectedTab == tab ? 1 : 0)
                             .allowsHitTesting(selectedTab == tab)
                             .environment(\.isActiveRootTab, selectedTab == tab)
@@ -501,6 +503,7 @@ struct RootTabView: View {
         // Collab-first: a message opens in the Messages tab.
         if FeatureFlags.collabFirst, info["type"] == "message" {
             selectedTab = .messages
+            inboxPage = .messages
         }
         let r = router(for: selectedTab)
         visitedTabs.insert(selectedTab)
@@ -857,7 +860,7 @@ private struct PostTypeID: Identifiable {
 private extension TabBarItem {
     @MainActor
     @ViewBuilder
-    func destinationView(router: Router) -> some View {
+    func destinationView(router: Router, inboxPage: Binding<InboxPage>) -> some View {
         switch self {
         case .home:
             HomeScreen()
@@ -871,7 +874,7 @@ private extension TabBarItem {
         case .newPost:
             EmptyView()
         case .messages:
-            MessagesScreen(isTabRoot: true)
+            InboxTab(page: inboxPage)
                 .withRouter(router)
         case .explore:
             HomeScreen(mode: .explore)

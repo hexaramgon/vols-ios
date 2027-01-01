@@ -572,7 +572,7 @@ struct ChatThread: View {
             playSharedTrack(track)
         } label: {
             HStack(spacing: 11) {
-                ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: 10)
+                ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: 10, side: 48)
                     .frame(width: 48, height: 48)
 
                 VStack(alignment: .leading, spacing: 2) {

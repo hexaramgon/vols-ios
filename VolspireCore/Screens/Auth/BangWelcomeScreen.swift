@@ -16,7 +16,8 @@
 //  on the screen can jolt it. The same in light and dark.
 //
 //  `WelcomeScreen` is the earlier blue print; it takes the same arguments, so
-//  LoginScreen can show either.
+//  LoginScreen can show either (its pictures have to go back into the app
+//  first — see that file).
 //
 
 import DesignSystem

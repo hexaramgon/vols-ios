@@ -142,7 +142,7 @@ struct AddToPlaylistSheet: View {
             Task { await toggle(playlist) }
         } label: {
             HStack(spacing: 12) {
-                ArtworkView(.placeholder(libraryStore.playlistCover(playlist.coverUrl), name: playlist.title), cornerRadius: 9)
+                ArtworkView(.placeholder(libraryStore.playlistCover(playlist.coverUrl), name: playlist.title), cornerRadius: 9, side: 48)
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playlist.title).font(.appFont.trackTitle).foregroundStyle(Color.vText).lineLimit(1)

@@ -109,11 +109,11 @@ struct ChartRow: View {
                 .padding(.trailing, classic ? 0 : -4)
 
                 if classic {
-                    ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                    ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: 40)
                         .frame(width: 40, height: 40)
                         .playingCoverOverlay(active: isActive, playing: isPlaying, cornerRadius: Radius.tile)
                 } else {
-                    ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8)
+                    ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8, side: 44)
                         .frame(width: 44, height: 44)
                         .playingCoverOverlay(active: isActive, playing: isPlaying, cornerRadius: 8)
                         .coverShadow()

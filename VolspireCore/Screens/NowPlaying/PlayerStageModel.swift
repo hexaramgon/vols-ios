@@ -35,15 +35,7 @@ final class PlayerStageModel {
     var fullScreenTitleDrop: CGFloat = 0
 
     func toggleFullScreen() {
-        // PERF-PROBE (temporary)
-        PerfProbe.shared.window(controlsMinimized ? "fullscreen OFF" : "fullscreen ON")
         withAnimation(.easeInOut(duration: 0.3)) { controlsMinimized.toggle() }
-        // PERF-PROBE (temporary)
-        let state = controlsMinimized ? "minimized" : "normal"
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(850))
-            PerfProbe.shared.census("rest \(state)")
-        }
     }
 
     /// The player is expanding: start with the controls showing. Reset here,

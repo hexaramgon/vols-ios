@@ -40,8 +40,10 @@ public final class MediaPlayer {
     /// still move between tracks in every mode.
     public var repeatMode: RepeatMode = .off
     /// The playing track starts over when it ends instead of moving on —
-    /// set while the full-screen feed is on screen (a feed page loops until
-    /// it's swiped away). Independent of `repeatMode`, which it leaves alone.
+    /// set while the full-screen feed is open (a feed page loops until it's
+    /// swiped away). Only counts with the app in front: in the background or
+    /// on the lock screen the queue plays through as usual. Independent of
+    /// `repeatMode`, which it leaves alone.
     public var loopsCurrentTrack = false
     /// Whether a track that ends moves on to the next one (Settings →
     /// Playback). Asked as each track ends; repeat-all always moves on.
@@ -704,7 +706,12 @@ extension MediaPlayer: URLAudioPlayerDelegate {
         // Repeat-one loops the track; repeat-all on a one-track queue is the
         // same thing. `loopToStart` reloads, replays and re-arms the finish
         // handler (playItem no-ops on the current track, so it can't replay).
-        if loopsCurrentTrack || repeatMode == .one || (repeatMode == .all && items.count == 1) {
+        // Whether the app's in front is asked here, as the track ends: locking
+        // the phone can flick the scene back to active on its way out, and a
+        // view may never get the update that would take that back — the track
+        // then repeated on the lock screen.
+        let feedLoops = loopsCurrentTrack && UIApplication.shared.applicationState == .active
+        if feedLoops || repeatMode == .one || (repeatMode == .all && items.count == 1) {
             loopToStart()
             return
         }

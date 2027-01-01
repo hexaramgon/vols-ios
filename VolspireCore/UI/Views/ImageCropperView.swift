@@ -580,6 +580,29 @@ final class ScrollCropper {
 // MARK: - Orientation helper
 
 extension UIImage {
+    /// The centre square of a picked photo, upright and at most `side` pixels:
+    /// what a round avatar shows of it. Read at about that size, so a camera
+    /// photo is never decoded whole. Call it off the main thread.
+    nonisolated static func centerSquare(from data: Data, side: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Double,
+              let height = info[kCGImagePropertyPixelHeight] as? Double,
+              min(width, height) > 0 else { return nil }
+        // The limit is on the long side; the short one has to come out at `side`.
+        let longest = (side * max(width, height) / min(width, height)).rounded(.up)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: longest,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let edge = min(image.width, image.height, Int(side))
+        let square = CGRect(x: (image.width - edge) / 2, y: (image.height - edge) / 2, width: edge, height: edge)
+        return image.cropping(to: square).map { UIImage(cgImage: $0) }
+    }
+
     /// Returns a copy with EXIF orientation baked into the pixels (.up) at scale 1,
     /// so CGImage pixel coordinates line up with what's displayed — required for
     /// correct cropping.

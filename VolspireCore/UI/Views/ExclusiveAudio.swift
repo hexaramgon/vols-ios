@@ -49,3 +49,12 @@ final class ExclusiveAudio {
         pauseActive = nil
     }
 }
+
+/// An inline player's observers, kept in a view's @State. Their blocks hold the
+/// view, so they must be let go of on teardown — and a @State value set while a
+/// whole form or stack of pages is going away is dropped, which kept the closed
+/// view and its player alive. A class isn't affected.
+final class InlinePlayerObservers {
+    var time: Any?
+    var end: (any NSObjectProtocol)?
+}

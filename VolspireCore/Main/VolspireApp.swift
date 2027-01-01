@@ -14,7 +14,6 @@ struct VolspireApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
-        PerfProbe.shared.start() // PERF-PROBE (temporary)
         GeistFont.register()
         Self.configureImageCache()
         ImageHosts.enforce()

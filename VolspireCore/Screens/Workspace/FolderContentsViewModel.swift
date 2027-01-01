@@ -34,7 +34,15 @@ struct PendingUpload: Identifiable, Equatable {
 final class FolderContentsViewModel {
     /// The shared workspace store (assigned by the screen's `.task`) — file
     /// rows and folder CRUD live there so the Home grid and pickers stay in sync.
-    weak var workspace: WorkspaceStore?
+    weak var workspace: WorkspaceStore? {
+        didSet {
+            // Opened before: its link as it was then, at once (the load below
+            // it still checks), so the files don't wait behind a skeleton.
+            guard !shareLinkResolved, let last = workspace?.lastShareLink(folderId) else { return }
+            shareLink = last
+            shareLinkResolved = true
+        }
+    }
 
     var files: [ApiFolderFile] { workspace?.files(in: folderId) ?? [] }
     /// Packs linked into the folder (references; they open the pack page).
@@ -80,7 +88,9 @@ final class FolderContentsViewModel {
     /// Manage Members (collaboration) sheet state.
     var showMembers = false
     /// The folder's public share link (owner only; nil = none).
-    var shareLink: ApiFolderShareLink?
+    var shareLink: ApiFolderShareLink? {
+        didSet { workspace?.noteShareLink(shareLink, folderId: folderId) }
+    }
     var showShareLink = false
     var members: [ApiFolderMember] = []
     var isLoadingMembers = false
@@ -116,8 +126,6 @@ final class FolderContentsViewModel {
         await workspace?.refreshFiles(folderId: folderId)
     }
 
-    /// Loads this folder's name/description/role from the shared folders list,
-    /// so the rename sheet pre-fills and the menu can gate on ownership.
     /// The owner's view of the folder's public link — drives the header pill.
     func loadShareLink() async {
         defer { shareLinkResolved = true }
@@ -135,14 +143,29 @@ final class FolderContentsViewModel {
     /// of shoving the files down after they've drawn.
     private(set) var shareLinkResolved = false
 
-    /// Meta first (the link needs the role), then the link — run alongside
-    /// the files load.
+    /// The role first (the link needs it), then the link and the members
+    /// together: the files wait for the link, never for the members. Run
+    /// alongside the files load.
     func loadMetaAndShareLink() async {
-        await loadFolderMeta()
-        await loadShareLink()
+        await loadFolderDetails()
+        async let link: Void = loadShareLink()
+        async let people: Void = loadMembersIfNeeded()
+        _ = await (link, people)
     }
 
     func loadFolderMeta() async {
+        await loadFolderDetails()
+        await loadMembersIfNeeded()
+    }
+
+    /// Members feed the hero's avatar stack + "N members".
+    private func loadMembersIfNeeded() async {
+        if members.isEmpty { await loadMembers() }
+    }
+
+    /// Loads this folder's name/description/role from the shared folders list,
+    /// so the rename sheet pre-fills and the menu can gate on ownership.
+    private func loadFolderDetails() async {
         await workspace?.loadFoldersIfNeeded()
         if let folder = workspace?.folder(folderId) {
             folderName = folder.name
@@ -152,8 +175,6 @@ final class FolderContentsViewModel {
         } else {
             folderRole = try? await supabaseService.getFolderRole(folderId: folderId)
         }
-        // Members feed the hero's avatar stack + "N members".
-        if members.isEmpty { await loadMembers() }
     }
 
     // MARK: - Sections

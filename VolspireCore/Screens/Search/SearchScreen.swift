@@ -301,7 +301,7 @@ private extension SearchScreen {
             Task { await viewModel.play(track) }
         } label: {
             HStack(spacing: 12) {
-                ArtworkView(viewModel.coverURL(for: track).map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                ArtworkView(viewModel.coverURL(for: track).map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: 40)
                     .frame(width: 40, height: 40)
                     .coverShadow()
                     .overlay {

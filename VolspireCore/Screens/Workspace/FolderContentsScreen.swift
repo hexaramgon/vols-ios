@@ -488,7 +488,7 @@ private extension FolderContentsScreen {
         return HStack(spacing: 14) {
             ZStack {
                 if let cover = file.trackCoverUrl.flatMap({ URL(string: $0) }) {
-                    ArtworkView(.webImage(cover), cornerRadius: 8)
+                    ArtworkView(.webImage(cover), cornerRadius: 8, side: 44)
                 } else {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.vSurface)
                     LucideIcon(.music, .md).foregroundStyle(Color.vText2)
@@ -666,7 +666,7 @@ private extension FolderContentsScreen {
         return HStack(spacing: 14) {
             Group {
                 if let coverURL {
-                    ArtworkView(.webImage(coverURL), cornerRadius: 8)
+                    ArtworkView(.webImage(coverURL), cornerRadius: 8, side: 44)
                 } else if pack.available, let name = pack.name {
                     PlaylistCoverFallback(name: name, icon: nil)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

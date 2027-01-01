@@ -280,7 +280,7 @@ private struct IntroAccessibility: ViewModifier {
 /// The first-visit walkthrough (2026-12-18): no cards — the real app, with
 /// everything but the one thing to touch softly blurred back (TourVeil).
 ///   0. Just signed up: a short welcome in the app's own look (TourGreeting).
-///   1. Explore: the Spotlight's Play button lit ("Tap to play") — it plays
+///   1. Explore: the Spotlight card's play spot lit ("Tap to play") — it plays
 ///      the track and opens it full screen (TourHost, at the root).
 ///   2. The player: the comments bubble lit ("Swipe left for comments")
 ///      (CommentsSwipeHintHost, inside the player).
@@ -587,7 +587,7 @@ private struct TourTextPlacement: ViewModifier {
 }
 
 /// The root host: the greeting, then the steps that happen outside the
-/// player — Explore's Play, the Meetups / Board tabs, the welcome.
+/// player — Explore's Spotlight, the Meetups / Board tabs, the welcome.
 struct TourHost: View {
     @State private var center = TourCenter.shared
     @Environment(SocialStore.self) private var social

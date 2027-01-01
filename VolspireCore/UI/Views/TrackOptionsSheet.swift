@@ -58,7 +58,7 @@ struct TrackOptionsSheet: View {
         VStack(spacing: 0) {
             // A track / playlist name: shown exactly as written.
             SheetHeader(title: title, subtitle: headerSubtitle, titleCase: false) { dismiss() } leading: {
-                ArtworkView(artwork, cornerRadius: Radius.tile)
+                ArtworkView(artwork, cornerRadius: Radius.tile, side: 40)
                     .frame(width: 40, height: 40)
             }
 

@@ -517,6 +517,8 @@ final class ConversationViewModel {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(15))
             if Task.isCancelled { break }
+            // Sitting in another tab's stack: caught up on return.
+            guard isVisible else { continue }
             await mergeLatestNow()
         }
     }
@@ -567,8 +569,8 @@ final class ConversationViewModel {
     }
 
     /// The thread is on screen — not covered by a pushed page or sitting in
-    /// another tab's stack (its view, polling and realtime handlers stay alive
-    /// there). Only a visible thread marks messages read.
+    /// another tab's stack (its view and realtime handlers stay alive there).
+    /// Only a visible thread polls and marks messages read.
     @ObservationIgnored var isVisible = false {
         didSet {
             guard isVisible, unreadWhileHidden else { return }

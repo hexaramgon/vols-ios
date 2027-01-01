@@ -51,7 +51,10 @@ struct MediaCollectionScreen: View {
     @Environment(\.colorScheme) private var pageScheme
 
     @State private var viewModel: MediaListScreenViewModel
-    @State private var scrollY: CGFloat = 0
+    /// What the scroll position changes, rather than the position itself:
+    /// stored per frame, that redrew the whole page (every row) as it moved.
+    @State private var titleBarOpacity: Double = 0
+    @State private var heroShowing = true
     @State private var optionsMedia: Media?
     @State private var addToPlaylistMedia: Media?
 
@@ -109,7 +112,13 @@ struct MediaCollectionScreen: View {
         .minimizesTabBarOnScroll()
         .scrollIndicators(.hidden)
         .refreshable(if: onRefresh.map { action in { await runRefresh($isRefreshing) { await action() } } })
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in scrollY = y }
+        .onScrollGeometryChange(for: Double.self) { [titleFade] geometry in
+            let y = geometry.contentOffset.y
+            return Double(min(1, max(0, (y - titleFade.start) / (titleFade.end - titleFade.start))))
+        } action: { _, opacity in titleBarOpacity = opacity }
+        .onScrollGeometryChange(for: Bool.self) { [heroHeight] geometry in
+            geometry.contentOffset.y < heroHeight
+        } action: { _, showing in heroShowing = showing }
         .background(Color.vBase.ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
         // Own top bar instead of the system nav bar (glass buttons + an
@@ -160,7 +169,7 @@ private extension MediaCollectionScreen {
 private extension MediaCollectionScreen {
     var hero: some View {
         VStack(spacing: 14) {
-            ArtworkView(artwork.map { .webImage($0) } ?? .album, cornerRadius: 18)
+            ArtworkView(artwork.map { .webImage($0) } ?? .album, cornerRadius: 18, side: 168)
                 .frame(width: 168, height: 168)
                 .shadow(color: .black.opacity(isLight ? 0.18 : 0.5), radius: 22, y: 14)
 
@@ -208,7 +217,7 @@ private extension MediaCollectionScreen {
         ZStack {
             // Pause the Metal mesh once the header scrolls off so it doesn't burn
             // GPU while you browse the list below.
-            ColorfulBackground(colors: heroMesh, isAnimating: scrollY < heroHeight)
+            ColorfulBackground(colors: heroMesh, isAnimating: heroShowing)
 
             if isLight {
                 // Light: a pale artwork tint — wash the mesh toward the page so
@@ -442,7 +451,7 @@ private extension MediaCollectionScreen {
             } else if let cover = viewModel.listMeta?.artwork {
                 // Only the collection's own cover — no first-track fallback:
                 // a cover-less playlist / release shows its name mesh.
-                ArtworkView(.webImage(cover), cornerRadius: Radius.panel)
+                ArtworkView(.webImage(cover), cornerRadius: Radius.panel, side: Self.compactCoverSize)
             } else {
                 PlaylistCoverFallback(name: title, iconSize: .hero)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
@@ -513,7 +522,7 @@ private extension MediaCollectionScreen {
         let activity = viewModel.mediaActivity(item.id)
         let isActive = activity != nil
         return HStack(spacing: 14) {
-            ArtworkView(.placeholder(item.meta.artwork, name: item.meta.title), cornerRadius: 8)
+            ArtworkView(.placeholder(item.meta.artwork, name: item.meta.title), cornerRadius: 8, side: 44)
                 .frame(width: 44, height: 44)
                 .playingCoverOverlay(active: isActive, playing: activity == .playing, cornerRadius: 8)
                 .coverShadow()
@@ -597,17 +606,16 @@ private extension MediaCollectionScreen {
         BackButton()
     }
 
-    /// Crossfade progress for the nav bar as the hero scrolls away.
-    var titleBarOpacity: Double {
+    /// The scroll positions the nav bar's title fades in between, as the hero
+    /// scrolls away.
+    var titleFade: (start: CGFloat, end: CGFloat) {
         if playlistHeader != nil {
             // Fades in as the page's own title (under the 220pt cover, ~30pt
             // tall) slides up under the bar — the bar takes over the name.
             let start = Self.compactCoverSize + 30
-            return Double(min(1, max(0, (scrollY - start) / 30)))
+            return (start, start + 30)
         }
-        let start = heroHeight - 150
-        let end = heroHeight - 80
-        return Double(min(1, max(0, (scrollY - start) / (end - start))))
+        return (heroHeight - 150, heroHeight - 80)
     }
 
     /// Back + optional trailing item over the hero; a solid bar with the

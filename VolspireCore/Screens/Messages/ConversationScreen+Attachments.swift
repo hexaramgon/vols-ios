@@ -82,8 +82,7 @@ struct AudioAttachmentPlayer: View {
     @State private var current: Double = 0
     @State private var duration: Double = 0
     @State private var isSeeking = false
-    @State private var timeObserver: Any?
-    @State private var endObserver: (any NSObjectProtocol)?
+    @State private var observers = InlinePlayerObservers()
     @State private var playToken = UUID()
 
     var body: some View {
@@ -188,7 +187,7 @@ struct AudioAttachmentPlayer: View {
         player = p
         // Both callbacks are delivered on the main queue (`queue: .main`), so
         // hopping onto the main actor is assumption, not a thread switch.
-        timeObserver = p.addPeriodicTimeObserver(
+        observers.time = p.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main
         ) { time in
             MainActor.assumeIsolated {
@@ -201,7 +200,7 @@ struct AudioAttachmentPlayer: View {
                 duration = d.seconds
             }
         }
-        endObserver = NotificationCenter.default.addObserver(
+        observers.end = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
@@ -217,10 +216,10 @@ struct AudioAttachmentPlayer: View {
     private func teardown() {
         ExclusiveAudio.shared.end(token: playToken)
         player?.pause()
-        if let timeObserver { player?.removeTimeObserver(timeObserver) }
-        timeObserver = nil
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
+        if let time = observers.time { player?.removeTimeObserver(time) }
+        observers.time = nil
+        if let end = observers.end { NotificationCenter.default.removeObserver(end) }
+        observers.end = nil
         player = nil
     }
 

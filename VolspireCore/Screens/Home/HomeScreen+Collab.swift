@@ -587,7 +587,7 @@ private struct PopularCard: View {
     var body: some View {
         Button(action: onPlay) {
             HStack(spacing: isLead ? 14 : 12) {
-                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: cover)
                     .frame(width: cover, height: cover)
                     .playingCoverOverlay(active: isActive, playing: isPlaying, cornerRadius: Radius.tile)
                     .coverShadow()
@@ -819,7 +819,7 @@ private struct SpotlightSection: View {
         let active = playback.isActive(t)
         return Button { playback.toggle(t, siblings) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8)
+                ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8, side: size)
                     .frame(width: size, height: size)
                     .coverShadow()
                     .overlay(alignment: .bottomTrailing) {

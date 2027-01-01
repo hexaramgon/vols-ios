@@ -140,6 +140,25 @@ private final class StagedFileBin {
     }
 }
 
+/// One piece of work at a time: a newer one cancels it, and so does the form
+/// going away — as long as the work only holds the form's model weakly.
+@MainActor
+private final class FormTask {
+    private var task: Task<Void, Never>?
+
+    func run(_ next: Task<Void, Never>) {
+        task?.cancel()
+        task = next
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    deinit { task?.cancel() }
+}
+
 @MainActor
 @Observable
 final class UploadTrackViewModel {
@@ -466,14 +485,14 @@ final class UploadTrackViewModel {
     }
 
     /// The in-flight prepare for the latest picked video — a newer pick
-    /// cancels it, so a slow transcode can't land over the newer video.
-    private var videoTask: Task<Void, Never>?
+    /// cancels it, so a slow transcode can't land over the newer video. So
+    /// does closing the form.
+    private let videoTask = FormTask()
 
     /// Drops the attached video (and stops one still preparing) — a file
     /// picked from Files replaces it; a track has one media pick.
     func clearVideo() {
-        videoTask?.cancel()
-        videoTask = nil
+        videoTask.cancel()
         videoFile = replace(videoFile, with: nil)
         videoFileName = nil
         videoFileError = nil
@@ -500,23 +519,23 @@ final class UploadTrackViewModel {
         let whole = range.map { $0.lowerBound <= 0.05 && $0.upperBound >= untrimmedVideoDuration - 0.05 } ?? true
         let target: ClosedRange<Double>? = whole ? nil : range
         guard target != videoTrim else { return }
-        videoTask?.cancel()
+        videoTask.cancel()
         isProcessingVideo = true
         videoProcessingProgress = 0
-        videoTask = Task {
+        videoTask.run(Task { [weak self] in
             var output: URL?
             if let target {
                 do {
                     output = try await VideoTranscoder.trim(source, start: target.lowerBound, end: target.upperBound)
                 } catch {
-                    if Task.isCancelled { return }
+                    guard let self, !Task.isCancelled else { return }
                     debugLog("[UploadVM] video trim failed: \(error)")
                     isProcessingVideo = false
                     ToastCenter.shared.show("Couldn't trim the video. Try again.", style: .error)
                     return
                 }
             }
-            guard !Task.isCancelled else {
+            guard let self, !Task.isCancelled else {
                 if let output { try? FileManager.default.removeItem(at: output) }
                 return
             }
@@ -526,7 +545,7 @@ final class UploadTrackViewModel {
             videoTrim = target
             videoProcessingProgress = 1
             isProcessingVideo = false
-        }
+        })
     }
 
     /// Prepares a just-picked video (already staged to a local temp file by
@@ -535,7 +554,7 @@ final class UploadTrackViewModel {
     /// background: the flow can move on to the details while it works; only
     /// Publish waits. Consumes (deletes) the file when done.
     func handleVideoFile(at url: URL, fileName: String) {
-        videoTask?.cancel()
+        videoTask.cancel()
         videoAudioOnly = false // fresh attach defaults to keeping the video
         videoFile = replace(videoFile, with: nil)
         dropUntrimmedVideo()
@@ -543,13 +562,13 @@ final class UploadTrackViewModel {
         videoFileError = nil
         isProcessingVideo = true
         videoProcessingProgress = 0
-        videoTask = Task {
+        videoTask.run(Task { [weak self] in
             defer { try? FileManager.default.removeItem(at: url) }
             let prepared: URL?
             do {
-                prepared = try await VideoTranscoder.prepare(url) { value in
-                    Task { @MainActor in
-                        guard self.isProcessingVideo else { return }
+                prepared = try await VideoTranscoder.prepare(url) { [weak self] value in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isProcessingVideo else { return }
                         self.videoProcessingProgress = max(self.videoProcessingProgress, value)
                     }
                 }
@@ -564,7 +583,7 @@ final class UploadTrackViewModel {
             }
             if let prepared {
                 let duration = (try? await AVURLAsset(url: prepared).load(.duration).seconds) ?? 0
-                if Task.isCancelled {
+                guard let self, !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: prepared)
                     return
                 }
@@ -577,18 +596,18 @@ final class UploadTrackViewModel {
             } else if let sanitized = try? await VideoTranscoder.sanitizedCopy(url) {
                 // Couldn't prepare it — upload the source as-is, but never
                 // the raw picked bytes (they carry location metadata).
-                if Task.isCancelled {
+                guard let self, !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: sanitized)
                     return
                 }
                 videoFile = replace(videoFile, with: sanitized)
                 videoFileName = (fileName as NSString).deletingPathExtension + ".mov"
             }
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return }
             if videoFile == nil { videoFileError = "Couldn't prepare that video. Try another one." }
             videoProcessingProgress = 1
             isProcessingVideo = false
-        }
+        })
     }
 
     /// Extracts the audio track from a video into an .m4a, so an attached video
@@ -671,6 +690,7 @@ final class UploadTrackViewModel {
 
             // Staged files keep their extension, which AVFoundation needs.
             let durationMs = await Self.readMediaDurationMs(fileURL: mediaFile)
+            let aspectRatio = uploadIsVideo ? await VideoShapes.shape(ofFile: mediaFile) : nil
 
             var assets: [SupabaseService.TrackAssetUpload] = []
             if let mp3File, let mp3FileName {
@@ -701,6 +721,7 @@ final class UploadTrackViewModel {
                 credits: credits.map { .init(userId: $0.userId, role: $0.role) },
                 tags: tags,
                 durationMs: durationMs,
+                aspectRatio: aspectRatio,
                 paidTiers: paidTiers,
                 assets: assets,
                 lookingForCollab: lookingForCollab

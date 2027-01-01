@@ -239,8 +239,8 @@ struct CreateListingScreen: View {
                 .accessibilityLabel("Remove clip")
             }
 
-            if let data = row.data {
-                UploadPreviewPlayer(data: data, fileName: row.fileName, isVideo: false, onStartPlaying: {
+            if let file = row.file {
+                UploadPreviewPlayer(fileURL: file.url, fileName: row.fileName, isVideo: false, onStartPlaying: {
                     // Previewing a clip pauses the app's music — same as the
                     // track upload's preview.
                     if playerController.state.isPlaying { playerController.onPlayPause() }
@@ -257,9 +257,9 @@ struct CreateListingScreen: View {
     /// "WAV · 3.2 MB" — or why it can't post yet / that it's already up.
     private func clipMeta(_ row: AudioClipDraft) -> String {
         if !row.hasTitle { return "Add a name to post it" }
-        if let data = row.data {
+        if let file = row.file {
             let ext = ((row.fileName ?? "") as NSString).pathExtension.uppercased()
-            return [ext.isEmpty ? nil : ext, UploadClipRows.formatBytes(data.count)]
+            return [ext.isEmpty ? nil : ext, UploadClipRows.formatBytes(file.size)]
                 .compactMap { $0 }.joined(separator: " · ")
         }
         return row.existingFileUrl != nil ? "Uploaded" : "No audio file"

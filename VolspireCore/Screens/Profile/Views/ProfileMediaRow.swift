@@ -53,7 +53,7 @@ struct ProfileMediaRow<Trailing: View>: View {
     var body: some View {
         let isActive = viewModel.mediaActivity(MediaID(id)) != nil
         HStack(spacing: 14) {
-            ArtworkView(.placeholder(coverURL, name: title), cornerRadius: 8)
+            ArtworkView(.placeholder(coverURL, name: title), cornerRadius: 8, side: 44)
                 .frame(width: 44, height: 44)
                 .playingCoverOverlay(active: isActive,
                                      playing: viewModel.mediaActivity(MediaID(id)) == .playing,

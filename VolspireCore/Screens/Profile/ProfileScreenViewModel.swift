@@ -30,6 +30,9 @@ struct ProfileTrack: Identifiable {
     var hasVisual = false
     /// Upload time (ISO), for the portfolio card's date.
     var createdAt: String?
+    /// Its media's width ÷ height, for its card: a video's own shape, else
+    /// the square cover.
+    var shape: CGFloat = 1
 }
 
 /// What each track hidden from this phone was before ("Hide" makes it private),
@@ -119,6 +122,8 @@ final class ProfileScreenViewModel {
     var monthlyListenersCount: Int = 0
     var trackCount: Int = 0
     var tracks: [ProfileTrack] = []
+    /// The first tracks' shapes are in: the grid can show its cards.
+    private(set) var tracksShaped = false
     var creditedTracks: [CreditedTrack] = []
     var packs: [UserPack] = []
     var services: [ProfileService] = []
@@ -272,6 +277,7 @@ final class ProfileScreenViewModel {
             social?.setCollabStatus(seededCollabStatus, userId: id, convoId: profile.collabConvoId)
         }
         tracks = profile.tracks.map(profileTrack)
+        shapeTracks()
         apiServices = profile.services
         services = profile.services.map { mapService($0) }
     }
@@ -280,16 +286,44 @@ final class ProfileScreenViewModel {
     /// `post-uploads` paths to full public URLs. (Was written twice —
     /// `apply` and `loadMyTracksForCollab`.)
     private func profileTrack(_ track: ApiProfileTrack) -> ProfileTrack {
-        ProfileTrack(
+        let media = storageService.trackMediaURL(track.audioUrl)
+        VideoShapes.shared.note(track.aspectRatio, for: media)
+        return ProfileTrack(
             id: track.id,
             title: track.title,
             coverURL: storageService.resolveTrackUrl(track.coverUrl).flatMap { URL(string: $0) },
-            audioURL: storageService.trackMediaURL(track.audioUrl),
+            audioURL: media,
             streams: track.streams ?? 0,
             visibility: TrackVisibility(track.visibility),
             hasVisual: track.hasVisual ?? false,
             createdAt: track.createdAt
         )
+    }
+
+    /// Gives each track its media's shape. Videos not seen on this phone
+    /// before are read first; until then (`tracksShaped`) the grid holds back
+    /// its cards, so none of them changes size once it's showing.
+    private func shapeTracks() {
+        func fill() {
+            for i in tracks.indices where tracks[i].hasVisual {
+                tracks[i].shape = VideoShapes.shared.shape(of: tracks[i].audioURL) ?? VideoShapes.usual
+            }
+        }
+        fill()
+        // Its previews then start without each waiting to be signed.
+        let media = tracks.compactMap(\.audioURL)
+        let signing = Task { await storageService.signTrackMedia(media) }
+        let new = VideoShapes.shared.unread(tracks.filter(\.hasVisual).compactMap(\.audioURL))
+        guard !new.isEmpty else {
+            tracksShaped = true
+            return
+        }
+        Task {
+            await signing.value
+            await VideoShapes.shared.read(new, limit: .seconds(2))
+            fill()
+            tracksShaped = true
+        }
     }
 
     /// Loads "Featured On" — tracks by other artists that credit this user.
@@ -431,7 +465,8 @@ final class ProfileScreenViewModel {
                 streams: t.streams,
                 visibility: TrackVisibility(detail.visibility),
                 hasVisual: t.hasVisual,
-                createdAt: t.createdAt
+                createdAt: t.createdAt,
+                shape: t.shape
             )
         } catch {
             debugLog("[ProfileVM] Failed to refresh track: \(error)")
@@ -470,7 +505,7 @@ final class ProfileScreenViewModel {
                 tracks[idx] = ProfileTrack(
                     id: t.id, title: t.title, coverURL: t.coverURL, audioURL: t.audioURL,
                     streams: t.streams, visibility: visibility,
-                    hasVisual: t.hasVisual, createdAt: t.createdAt
+                    hasVisual: t.hasVisual, createdAt: t.createdAt, shape: t.shape
                 )
             }
             return true
@@ -506,6 +541,18 @@ final class ProfileScreenViewModel {
         collabTrackQuery = ""
         collabError = nil
         collabRequestSent = false
+    }
+
+    /// Opens the composer for someone whose profile isn't loaded here (the
+    /// Spotlight's Collab).
+    func startCollab(userId: String, username: String, avatarURL: URL?) {
+        profileUserId = userId
+        self.username = username
+        profileImageURL = avatarURL
+        seededCollabStatus = "none"
+        seededCollabConvoId = nil
+        resetCollabComposer()
+        showCollabSheet = true
     }
 
     /// Loads the sender's own public tracks so they can attach a few to the request.

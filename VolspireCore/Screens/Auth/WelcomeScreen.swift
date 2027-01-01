@@ -17,6 +17,11 @@
 //  engraved on the phone — engraving 12 frames at launch made the photos pop
 //  in a beat after the screen. Android ships the same files.
 //
+//  Parked: `BangWelcomeScreen` is the welcome screen now. The prints are out
+//  of the app (they were a fifth of its size) and kept in
+//  `docs/parked/welcome-prints`; to show this screen again, move them back
+//  into `Main/Assets.xcassets`.
+//
 //  Dark is the same print in navy and pale blue.
 //
 //  Sign-in and register are both pushed from here and cross-link to each other.

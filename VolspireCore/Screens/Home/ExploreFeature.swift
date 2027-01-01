@@ -6,12 +6,12 @@
 //
 //    Spotlight hero   full-width artist cards you page through — their
 //                     banner (or a track's cover, blown up and softened) behind
-//                     their avatar, a big @name, roles, followers · monthly,
-//                     and "Play" (one of their tracks) + "Profile"; page dots.
-//                     The day's five artists (FeedStore's `spotlight`),
-//                     ones with videos first; the card that's
-//                     showing plays the video behind it, with sound
-//                     (AutoplayPreview), with the profile grid's speaker
+//                     a big @name, roles, followers · monthly, then Follow +
+//                     Collab; page dots. A tap on the card plays one of their
+//                     tracks, the name opens their profile. The day's five artists
+//                     (FeedStore's `spotlight`), ones with videos first; the
+//                     card that's showing plays the video behind it, with
+//                     sound (AutoplayPreview), with the profile grid's speaker
 //    Nearby artists   artists near you, nearest first, with how far away
 //    Top tracks       No. 1 as a feature card on its blurred cover, then
 //                     #2–#13 in swipeable columns of four; "Show all"
@@ -36,7 +36,11 @@ struct ExploreSpotlightHero: View {
 
     @Environment(Dependencies.self) private var dependencies
     @Environment(PlayerController.self) private var playerController
+    @Environment(SocialStore.self) private var social
+    @Environment(Router.self) private var router
     @Environment(\.isActiveRootTab) private var isActiveRootTab
+    /// The collab-request composer, for whichever card's Collab was tapped.
+    @State private var collab = ProfileScreenViewModel()
     /// How many of each artist's tracks have had their play since the load:
     /// the card moves on to the next one.
     @State private var turns: [String: Int] = [:]
@@ -160,6 +164,14 @@ struct ExploreSpotlightHero: View {
             .onChange(of: playback.isPlaying) { _, playing in
                 if playing { soundOn = false }
             }
+            .sheet(isPresented: $collab.showCollabSheet) {
+                CollabRequestSheet(
+                    viewModel: collab,
+                    userId: collab.profileUserId ?? "",
+                    username: collab.username,
+                    currentUserId: dependencies.authManager.currentUserId ?? ""
+                )
+            }
             // Swiping between cards keeps the sound on (unmute once, then
             // browse); it resets only when you leave — above.
             // The settled-on card loads its video (and keeps it till it's gone).
@@ -172,11 +184,11 @@ struct ExploreSpotlightHero: View {
     private func card(_ a: ExploreArtistItem, slot: String, rank: Int) -> some View {
         let profile = profiles[a.id]
         let banner = FeatureFlags.profileBanners
-            ? profile?.bannerImageUrl.flatMap { URL(string: StorageService().avatarUrl(pathOrUrl: $0) ?? $0) } : nil
+            ? profile?.bannerImageUrl.flatMap { URL(string: $0) } : nil
         let roles = (profile?.tags ?? a.tags).prefix(3).joined(separator: " · ")
         let lineup = lineup(a)
-        // What Play plays; a video also runs behind the card that's
-        // showing (so Play plays what you're watching).
+        // What a tap plays; a video also runs behind the card that's
+        // showing (so it plays what you're watching).
         let pick = lineup.first
         let video = pick?.hasVisual == true ? pick : nil
         let isCurrent = slot == currentSlot
@@ -185,7 +197,10 @@ struct ExploreSpotlightHero: View {
         // PLAYING only while it's current and the carousel is still — a
         // swipe pauses it on its frame, leaving the screen resets it.
         let videoLoaded = video != nil && loadedVideos.contains(slot) && onScreen && isActiveRootTab && !inPlayer
-        let previewing = videoLoaded && isCurrent && !swiping
+        // The collab composer over it: the video waits.
+        let previewing = videoLoaded && isCurrent && !swiping && !collab.showCollabSheet
+        // Nothing moving to tap on (or it's in the player): show the glyph.
+        let showsGlyph = video == nil || inPlayer || !(autoplays || soundOn)
         return ZStack(alignment: .bottomLeading) {
             // The backdrop: a video's own first frame (never its cover);
             // else their banner, else the track's cover blown up
@@ -241,13 +256,16 @@ struct ExploreSpotlightHero: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                AvatarView(url: a.avatarURL, name: a.username, size: 64)
-                Text("@\(a.username)")
-                    .font(.appTitleXL)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .padding(.top, 12)
+                Button { onProfile(a.id) } label: {
+                    Text("@\(a.username)")
+                        .font(.appTitleXL)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(CardPress())
+                .accessibilityLabel("Open @\(a.username)'s profile")
                 if !roles.isEmpty {
                     Text(roles)
                         .font(.appSubheadlineMedium)
@@ -261,50 +279,21 @@ struct ExploreSpotlightHero: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .padding(.top, 4)
-                HStack(spacing: 8) {
-                    if let pick {
-                        let showsPause = playback.showsPause(pick)
-                        // Play opens the full player (Pause just pauses).
-                        Button {
-                            let starting = !showsPause
-                            // Their other tracks follow: swipe up for the next.
-                            playback.toggle(pick, lineup)
-                            if starting { playerController.pendingExpand = true }
-                        } label: {
-                            HStack(spacing: 8) {
-                                LucideIcon(showsPause ? .pauseFill : .playFill, .sm)
-                                Text(showsPause ? "Pause" : "Play")
-                                    .font(.appSubheadlineSemibold)
-                                Text(pick.title)
-                                    .font(.appSubheadline)
-                                    .lineLimit(1)
-                                    .opacity(0.7)
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 16)
-                            .frame(height: 44)
-                            .background(.white, in: Capsule())
-                        }
-                        .buttonStyle(CardPress())
-                        // The walkthrough lights this (the card on screen's).
-                        .background { if isCurrent { Color.clear.tourAnchor(.play) } }
-                    }
-                    Button { onProfile(a.id) } label: {
-                        Text("Profile")
-                            .font(.appSubheadlineSemibold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .frame(height: 44)
-                            // Solid, not see-through: the 18%-white look
-                            // as an opaque grey, so the video doesn't show
-                            // through it.
-                            .background(Color(white: 0.22), in: Capsule())
-                    }
-                    .buttonStyle(CardPress())
+                if a.id.lowercased() != dependencies.authManager.currentUserId?.lowercased() {
+                    actions(a, profile: profile)
+                        .padding(.top, 16)
                 }
-                .padding(.top, 16)
             }
             .padding(20)
+        }
+        // Between the top of the card and their name.
+        .overlay(alignment: .top) {
+            if let pick {
+                playSpot(pick, lineup, showsGlyph: showsGlyph)
+                    // The walkthrough lights this (the card on screen's).
+                    .background { if isCurrent { Color.clear.tourAnchor(.play) } }
+                    .padding(.top, cardHeight * 0.13)
+            }
         }
         .overlay(alignment: .topTrailing) {
             if previewing { speaker.padding(12) }
@@ -312,9 +301,108 @@ struct ExploreSpotlightHero: View {
         .animation(.easeOut(duration: 0.2), value: previewing)
         .clipShape(RoundedRectangle(cornerRadius: Radius.sheet, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Radius.sheet, style: .continuous))
-        .onTapGesture { onProfile(a.id) }
+        // The whole card plays; nothing to play, it's their profile.
+        .onTapGesture {
+            if let pick { play(pick, lineup) } else { onProfile(a.id) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("@\(a.username)")
+    }
+
+    /// Plays their track in the full player, their others following (swipe up
+    /// for the next); already playing, just pauses.
+    private func play(_ pick: HomeTrack, _ lineup: [HomeTrack]) {
+        let starting = !playback.showsPause(pick)
+        playback.toggle(pick, lineup)
+        if starting { playerController.pendingExpand = true }
+    }
+
+    /// Play / Pause over the art. Not drawn while their video's running (the
+    /// card itself is the button), but always there for VoiceOver.
+    private func playSpot(_ pick: HomeTrack, _ lineup: [HomeTrack], showsGlyph: Bool) -> some View {
+        let showsPause = playback.showsPause(pick)
+        return Button { play(pick, lineup) } label: {
+            LucideIcon(showsPause ? .pauseFill : .playFill, .lg)
+                .foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(.black.opacity(0.45), in: Circle())
+                .opacity(showsGlyph ? 1 : 0)
+                .contentShape(Circle())
+        }
+        .buttonStyle(CardPress())
+        .accessibilityLabel("\(showsPause ? "Pause" : "Play") \(pick.title)")
+    }
+
+    /// Follow + Collab, the profile's pair, half the card's width each. Fixed
+    /// colours: they sit on the artwork, which looks the same in both themes.
+    private func actions(_ a: ExploreArtistItem, profile: ApiUserProfile?) -> some View {
+        let following = social.isFollowing(a.id, fallback: profile?.isFollowing ?? a.isFollowing)
+        let status = social.collabStatus(a.id, fallback: profile?.collaboratorStatus)
+        return HStack(spacing: 8) {
+            Button {
+                Haptics.impact(.soft)
+                Task { await social.toggleFollow(userId: a.id, currentlyFollowing: following) }
+            } label: {
+                followPill(following: following)
+            }
+            .buttonStyle(CardPress())
+            .animation(.easeInOut(duration: 0.22), value: following)
+            Button {
+                if status == "none" {
+                    collab.social = social
+                    collab.startCollab(userId: a.id, username: a.username, avatarURL: a.avatarURL)
+                } else {
+                    openThread(a, profile: profile)
+                }
+            } label: {
+                collabPill(status)
+            }
+            .buttonStyle(CardPress())
+        }
+    }
+
+    /// White to follow, grey once you do.
+    private func followPill(following: Bool) -> some View {
+        pill(following ? .userCheck : .userPlus, following ? "Following" : "Follow",
+             ink: following ? .white : .black, fill: following ? Self.greyFill : .white)
+    }
+
+    @ViewBuilder
+    private func collabPill(_ status: String) -> some View {
+        switch status {
+        case "accepted": pill(.messageCircle, "Message")
+        case "pending": pill(.clock, "Pending")
+        default: pill(.send, "Collab")
+        }
+    }
+
+    /// Solid, not see-through: the 18%-white look as an opaque grey, so the
+    /// video doesn't show through it.
+    private static let greyFill = Color(white: 0.22)
+
+    private func pill(_ icon: LucideIcon.Name, _ title: String, ink: Color = .white,
+                      fill: Color = greyFill) -> some View {
+        HStack(spacing: 8) {
+            LucideIcon(icon, .md)
+            // Shrinks rather than outgrow its half with bigger text.
+            Text(title).font(.appSubheadlineSemibold).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(ink)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+        .background(fill, in: Capsule())
+    }
+
+    /// A request is out, or you're collaborators: the pair's thread.
+    private func openThread(_ a: ExploreArtistItem, profile: ApiUserProfile?) {
+        guard let convoId = social.collabConvoId(a.id, fallback: profile?.collabConvoId) else {
+            router.navigateToMessages()
+            return
+        }
+        router.navigateToConversation(ActiveConversation(
+            convoId: convoId, otherUserId: a.id, username: a.username, avatarURL: a.avatarURL?.absoluteString
+        ))
     }
 
     private var startsWithSound: Bool {
@@ -583,7 +671,7 @@ struct ExploreTopTracks: View {
         let showsPause = playback.showsPause(t)
         return Button { playback.toggle(t, tracks) } label: {
             HStack(spacing: 16) {
-                ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.card)
+                ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.card, side: 112)
                     .frame(width: 112, height: 112)
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
                 VStack(alignment: .leading, spacing: 4) {
@@ -651,7 +739,7 @@ struct ExploreTopTracks: View {
                     .frame(width: 28, alignment: .center)
                     .opacity(showsRank ? 1 : 0)
                     .animation(.easeOut(duration: 0.2), value: showsRank)
-                ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8)
+                ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8, side: 52)
                     .frame(width: 52, height: 52)
                     .playingCoverOverlay(active: active, playing: playback.showsPause(t), cornerRadius: 8)
                 VStack(alignment: .leading, spacing: 2) {
@@ -692,8 +780,8 @@ private struct ExploreInstantButtonStyle: ButtonStyle {
 // MARK: - Fresh tracks (the endless bottom)
 
 /// Explore's last section, endless: the newest tracks on Volspire, newest
-/// first, as the profile's grid — two tight columns of square cards, one
-/// playing its preview at a time (with sound, unless a track is playing). More
+/// first, as the profile's grid — two tight columns of cards the shape of
+/// their media, one playing its preview at a time (with sound, unless a track is playing). More
 /// cards join as you near the end.
 ///
 /// Reads its list itself (`FeedStore.freshTracks`, already in order), so a new
@@ -729,19 +817,19 @@ struct ExploreFreshTracks: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 32)
             } else if rows.isEmpty, !feedStore.freshLoaded {
-                PreviewColumns(items: [0, 1, 2, 3], id: { "\($0)" }) { _, _ in
-                    RoundedRectangle(cornerRadius: PreviewGrid.cornerRadius, style: .continuous)
-                        .fill(Color.vSkeleton)
-                        .aspectRatio(PreviewGrid.aspect, contentMode: .fit)
+                PreviewColumns(items: [VideoShapes.usual, 1, 1, VideoShapes.usual].enumerated().map { $0 },
+                               id: { "\($0.offset)" }, shape: \.element) { _, item in
+                    PreviewCardSkeleton(shape: item.element)
                 }
                 .shimmering()
                 .padding(.horizontal, PreviewGrid.gutter)
             } else {
-                PreviewColumns(items: rows, id: \.id, coordinator: previews) { i, t in
+                PreviewColumns(items: rows, id: \.id, shape: \.shape, cover: \.coverURL,
+                               more: feedStore.freshHasMore, coordinator: previews) { i, t in
                     ExploreFreshCard(track: t, queue: rows, playback: playback, coordinator: previews)
                         // Nearing the end: the next page.
                         .onAppear {
-                            guard i >= rows.count - 8 else { return }
+                            guard i >= rows.count - 12 else { return }
                             Task { await feedStore.loadMoreFresh() }
                         }
                 }
@@ -755,8 +843,8 @@ struct ExploreFreshTracks: View {
                 }
             }
         }
-        // Room for the grid's last card to scroll past the preview line
-        // (the page already clears the chrome + 24).
+        // Room for the grid's last cards to get their turns too (the page
+        // already clears the chrome + 24).
         .padding(.bottom, PreviewCoordinator.endRoom(bottomInset: playerController.contentBottomInset + 24))
         .task { await feedStore.loadFreshIfNeeded() }
         // The still-page rotation (both columns get their turn). Previews
@@ -768,6 +856,7 @@ struct ExploreFreshTracks: View {
             let player = dependencies.mediaPlayer
             let autoplays = autoplays
             previews.startsWithSound = { PreviewSound.startsOn(autoplays: autoplays, mainPlayer: player) }
+            previews.isCovered = { [playerController] in playerController.coversScreen }
             previews.refreshSound()
             await previews.run(autoplays: autoplays)
         }
@@ -782,8 +871,9 @@ struct ExploreFreshTracks: View {
 
 }
 
-/// One fresh track: a 4:5 cover (or its preview when it's the one playing, with
-/// a speaker), with its title and artist underneath. Tap opens it
+/// One fresh track: its cover, the shape of its media (or its preview when
+/// it's the one playing, with a speaker), with its title and artist
+/// underneath. Tap opens it
 /// in the main player.
 private struct ExploreFreshCard: View {
     let track: HomeTrack
@@ -796,10 +886,7 @@ private struct ExploreFreshCard: View {
     @Environment(\.isActiveRootTab) private var isActiveRootTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var onScreen = false
-    @State private var lastFrame = FrameBox()
     @PreviewAutoplay private var autoplays
-
-    final class FrameBox { var value: CGRect? }
 
     private var active: Bool { playback.isActive(track) }
     private var previewing: Bool {
@@ -809,17 +896,18 @@ private struct ExploreFreshCard: View {
     private var showsVideo: Bool {
         previewing && track.hasVisual && (autoplays || sound)
     }
+    /// Loading ahead of its turn (muted audio has nothing to load for).
+    private var waiting: Bool {
+        !previewing && coordinator.upNext.contains(track.id) && onScreen && isActiveRootTab && !active
+            && autoplays && (track.hasVisual || coordinator.soundOn)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: PreviewGrid.captionGap) {
             coverArea
             PreviewCardCaption(title: track.title, artist: track.artist, plays: track.streams ?? 0)
         }
         .contentShape(.rect)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            lastFrame.value = frame
-            reportSpot()
-        }
         .onAppear {
             onScreen = true
             reportSpot()
@@ -827,7 +915,7 @@ private struct ExploreFreshCard: View {
         .onChange(of: active) { _, _ in reportSpot() }
         .onDisappear {
             onScreen = false
-            coordinator.report(track.id, frame: nil)
+            reportSpot()
         }
         .onTapGesture(perform: open)
         .offlineAvailability(track.audioURL)
@@ -842,7 +930,7 @@ private struct ExploreFreshCard: View {
     }
 
     private func reportSpot() {
-        coordinator.report(track.id, frame: onScreen && !active ? lastFrame.value : nil)
+        coordinator.report(track.id, available: onScreen && !active)
     }
 
     private func open() {
@@ -854,7 +942,7 @@ private struct ExploreFreshCard: View {
 
     private var coverArea: some View {
         Color.clear
-            .aspectRatio(PreviewGrid.aspect, contentMode: .fit)
+            .frame(height: PreviewGrid.coverHeight(track.shape))
             .overlay {
                 cover
                     // Audio: a slow push-in while it's the one playing. Scoped
@@ -865,7 +953,8 @@ private struct ExploreFreshCard: View {
             }
             .overlay {
                 if let url = track.audioURL {
-                    AutoplayPreview(url: url, hasVideo: track.hasVisual, active: showsVideo || sound, sound: sound)
+                    AutoplayPreview(url: url, hasVideo: track.hasVisual, active: showsVideo || sound,
+                                    sound: sound || (waiting && coordinator.soundOn), waiting: waiting)
                 }
             }
             .playingCoverOverlay(active: active, playing: playback.showsPause(track), cornerRadius: 0)
@@ -874,7 +963,7 @@ private struct ExploreFreshCard: View {
 
     /// The cover, filling the card.
     private var cover: some View {
-        PreviewGridCover(url: track.coverURL)
+        PreviewGridCover(url: track.coverURL, shape: track.shape)
     }
 
     /// The preview's sound: off → on pauses the main player first.
@@ -913,9 +1002,18 @@ private struct ExploreFreshCard: View {
 /// its size.
 struct PreviewGridCover: View {
     let url: URL?
+    /// The card's media's width ÷ height.
+    let shape: CGFloat
+
+    /// What a cover's decoded at (its longest side): big enough to fill its
+    /// card both ways, also when it's as wide as the media cropped to fit.
+    static func side(_ shape: CGFloat) -> CGFloat {
+        PreviewGrid.coverHeight(shape) * max(1, shape)
+    }
+
     var body: some View {
         if let url {
-            fill(url, decode: PreviewGrid.coverHeight)
+            fill(url, decode: Self.side(shape))
         } else {
             ZStack {
                 Color(.palette.artworkBackground)
@@ -939,9 +1037,24 @@ struct PreviewGridCover: View {
     }
 }
 
+/// A preview card still on its way: its cover's place, and its words'.
+struct PreviewCardSkeleton: View {
+    let shape: CGFloat
+
+    var body: some View {
+        VStack(spacing: PreviewGrid.captionGap) {
+            RoundedRectangle(cornerRadius: PreviewGrid.cornerRadius, style: .continuous)
+                .fill(Color.vSkeleton)
+                .frame(height: PreviewGrid.coverHeight(shape))
+            PreviewCardCaption(title: " ", artist: " ", plays: 0)
+                .hidden()
+        }
+    }
+}
+
 /// A preview card's words, under its cover: the title, then the artist (left
 /// out on their own page) and the play count. One line each, so every card is
-/// the same height (PreviewCoordinator's equal turns rely on it).
+/// the same height (the grid's layout and its turns, PreviewPlan, rely on it).
 struct PreviewCardCaption: View {
     let title: String
     var artist: String?

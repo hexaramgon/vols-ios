@@ -159,7 +159,7 @@ final class NewServiceViewModel {
         out += packages.flatMap { [t($0.name), t($0.price), t($0.delivery), t($0.revisions)] + $0.features.map(t) + ["/"] }
         out += ["|"] + processSteps.flatMap { [t($0.step), t($0.description)] }
         out += ["|"] + faqs.flatMap { [t($0.question), t($0.answer)] }
-        out += ["|"] + portfolio.flatMap { [t($0.title), $0.existingFileUrl ?? "", $0.data == nil ? "" : "new"] }
+        out += ["|"] + portfolio.flatMap { [t($0.title), $0.existingFileUrl ?? "", $0.file == nil ? "" : "new"] }
         return out
     }
     var hasChanges: Bool { original == nil || coverData != nil || fingerprint != original }
@@ -220,17 +220,19 @@ final class NewServiceViewModel {
     }
 
     func handlePortfolioFile(rowId: UUID, result: Result<URL, Error>) {
-        guard let index = portfolio.firstIndex(where: { $0.id == rowId }) else { return }
         switch result {
         case .success(let url):
-            do {
-                guard let data = try SecurityScopedFile.read(url, maxBytes: StorageBucket.postUploads.maxUploadBytes) else { return }
-                portfolio[index].data = data
-                portfolio[index].fileName = url.lastPathComponent.cappedFileName
-            } catch let error as FileTooLargeError {
-                uploadState = .error(error.localizedDescription)
-            } catch {
-                uploadState = .error("Failed to read audio file")
+            Task {
+                do {
+                    guard let file = try await PickedFileCopy.copy(of: url, maxBytes: StorageBucket.postUploads.maxUploadBytes),
+                          let index = portfolio.firstIndex(where: { $0.id == rowId }) else { return }
+                    portfolio[index].file = file
+                    portfolio[index].fileName = url.lastPathComponent.cappedFileName
+                } catch let error as FileTooLargeError {
+                    uploadState = .error(error.localizedDescription)
+                } catch {
+                    uploadState = .error("Failed to read audio file")
+                }
             }
         case .failure(let error):
             uploadState = .error(error.localizedDescription)
@@ -287,9 +289,9 @@ final class NewServiceViewModel {
             if let editingServiceId {
                 // Keep existing portfolio clips (paths) + upload any newly attached.
                 let portfolioEdits = portfolio.compactMap { clip -> SupabaseService.ListingAttachmentEdit? in
-                    guard clip.existingFileUrl != nil || clip.data != nil else { return nil }
+                    guard clip.existingFileUrl != nil || clip.file != nil else { return nil }
                     return .init(title: clip.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                 existingFileUrl: clip.existingFileUrl, data: clip.data, fileName: clip.fileName)
+                                 existingFileUrl: clip.existingFileUrl, file: clip.file, fileName: clip.fileName)
                 }
                 try await supabaseService.updateService(
                     serviceId: editingServiceId,
@@ -311,8 +313,8 @@ final class NewServiceViewModel {
                 )
             } else {
                 let portfolioPayload = portfolio.compactMap { clip -> SupabaseService.ListingAttachmentUpload? in
-                    guard let data = clip.data, let fileName = clip.fileName else { return nil }
-                    return .init(title: clip.title.trimmingCharacters(in: .whitespacesAndNewlines), fileName: fileName, data: data)
+                    guard let file = clip.file, let fileName = clip.fileName else { return nil }
+                    return .init(title: clip.title.trimmingCharacters(in: .whitespacesAndNewlines), fileName: fileName, file: file)
                 }
                 try await supabaseService.createService(
                     userId: userId,

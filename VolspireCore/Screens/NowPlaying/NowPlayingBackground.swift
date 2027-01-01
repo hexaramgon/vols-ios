@@ -197,8 +197,6 @@ private extension NowPlayingBackground {
     }
 
     private static func render(_ colors: [Color]) -> UIImage {
-        let span = PerfProbe.shared.begin("meshWash.render") // PERF-PROBE (temporary)
-        defer { PerfProbe.shared.end(span) }
         let stops: [Float] = [0, 1.0 / 3, 2.0 / 3, 1]
         let points = stops.flatMap { y in stops.map { x in SIMD2<Float>(x, y) } }
         let mesh = MeshGradient(width: 4, height: 4, points: points, colors: colors,

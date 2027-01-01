@@ -50,7 +50,7 @@ struct TrackListRow<Accessory: View>: View {
 
     var body: some View {
         HStack(spacing: 13) {
-            ArtworkView(artwork, cornerRadius: Radius.tile)
+            ArtworkView(artwork, cornerRadius: Radius.tile, side: artworkSize)
                 .frame(width: artworkSize, height: artworkSize)
                 .coverShadow()
                 // Covers load/re-decode on their own schedule; without this a

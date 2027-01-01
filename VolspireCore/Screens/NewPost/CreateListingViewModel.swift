@@ -77,7 +77,7 @@ final class CreateListingViewModel {
                  tags: tags,
                  clips: attachments.map {
                      .init(title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                           existingFileUrl: $0.existingFileUrl, hasNewFile: $0.data != nil)
+                           existingFileUrl: $0.existingFileUrl, hasNewFile: $0.file != nil)
                  },
                  hidden: hiddenFromDiscovery)
     }
@@ -134,17 +134,20 @@ final class CreateListingViewModel {
         guard attachments.count < Self.clipLimit else { return }
         switch result {
         case .success(let url):
-            do {
-                guard let data = try SecurityScopedFile.read(url, maxBytes: StorageBucket.postUploads.maxUploadBytes) else { return }
-                var clip = AudioClipDraft()
-                clip.data = data
-                clip.fileName = url.lastPathComponent.cappedFileName
-                clip.title = (url.lastPathComponent as NSString).deletingPathExtension.singleLined.capped(at: InputLimits.clipTitle)
-                attachments.append(clip)
-            } catch let error as FileTooLargeError {
-                uploadState = .error(error.localizedDescription)
-            } catch {
-                uploadState = .error("Failed to read audio file")
+            Task {
+                do {
+                    guard let file = try await PickedFileCopy.copy(of: url, maxBytes: StorageBucket.postUploads.maxUploadBytes),
+                          attachments.count < Self.clipLimit else { return }
+                    var clip = AudioClipDraft()
+                    clip.file = file
+                    clip.fileName = url.lastPathComponent.cappedFileName
+                    clip.title = (url.lastPathComponent as NSString).deletingPathExtension.singleLined.capped(at: InputLimits.clipTitle)
+                    attachments.append(clip)
+                } catch let error as FileTooLargeError {
+                    uploadState = .error(error.localizedDescription)
+                } catch {
+                    uploadState = .error("Failed to read audio file")
+                }
             }
         case .failure(let error):
             uploadState = .error(error.localizedDescription)
@@ -162,11 +165,11 @@ final class CreateListingViewModel {
 
         do {
             let uploads = attachments.compactMap { draft -> SupabaseService.ListingAttachmentUpload? in
-                guard let data = draft.data, let fileName = draft.fileName else { return nil }
+                guard let file = draft.file, let fileName = draft.fileName else { return nil }
                 return .init(
                     title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
                     fileName: fileName,
-                    data: data
+                    file: file
                 )
             }
             let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -176,8 +179,8 @@ final class CreateListingViewModel {
             if let editingListingId {
                 let edits = attachments.compactMap { draft -> SupabaseService.ListingAttachmentEdit? in
                     let t = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard draft.existingFileUrl != nil || draft.data != nil else { return nil }
-                    return .init(title: t, existingFileUrl: draft.existingFileUrl, data: draft.data, fileName: draft.fileName)
+                    guard draft.existingFileUrl != nil || draft.file != nil else { return nil }
+                    return .init(title: t, existingFileUrl: draft.existingFileUrl, file: draft.file, fileName: draft.fileName)
                 }
                 // Opened from a copy that doesn't say whether it's hidden, and the
                 // switch wasn't touched: keep what the server has.

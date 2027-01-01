@@ -331,11 +331,11 @@ private final class Job: @unchecked Sendable {
         self.progress = progress
     }
 
+    /// Stops the reader only: the pump sees that on its next pass, finishes,
+    /// and `run` then cancels the writer. A writer cancelled from here never
+    /// asks for more data, so the pump — and `run` — would wait forever.
     func cancel() {
-        queue.async { [self] in
-            reader.cancelReading()
-            writer.cancelWriting()
-        }
+        queue.async { [self] in reader.cancelReading() }
     }
 
     func run(_ pairs: [Pair]) async throws {

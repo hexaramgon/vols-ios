@@ -380,7 +380,7 @@ struct SearchSuggestionsList: View {
                 SuggestionLabel(title: "Tracks")
                 ForEach(tracks) { t in
                     row(title: t.title, subtitle: "Track · @\(t.artist)", action: { onTrack(t) }) {
-                        ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                        ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: 40)
                     }
                 }
             }

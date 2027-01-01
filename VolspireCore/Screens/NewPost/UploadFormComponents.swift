@@ -10,6 +10,7 @@
 
 import AVFoundation
 import DesignSystem
+import SharedUtilities
 import SwiftUI
 
 // MARK: - Tokens (web neutral scale on the vBase background)
@@ -708,12 +709,13 @@ struct AudioClipDraft: Identifiable {
     let id = UUID()
     var title: String = ""
     var fileName: String?
-    var data: Data?
+    /// On disk, not in memory: clips can be tens of MB each.
+    var file: PickedFileCopy?
     /// Set when editing — an already-uploaded clip's storage path, kept as-is
-    /// unless the user attaches a replacement (`data`).
+    /// unless the user attaches a replacement (`file`).
     var existingFileUrl: String?
 
-    var hasFile: Bool { data != nil || existingFileUrl != nil }
+    var hasFile: Bool { file != nil || existingFileUrl != nil }
     var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var isComplete: Bool { hasFile && hasTitle }
 }
@@ -862,15 +864,15 @@ struct UploadClipRows: View {
 
             // Attached + empty states use the track upload's exact presentation
             // (shared components), in the track's order: file card, then preview.
-            if let data = row.data {
-                UploadAttachedFileCard(icon: .fileAudio, name: row.fileName, bytes: data.count) {
+            if let file = row.file {
+                UploadAttachedFileCard(icon: .fileAudio, name: row.fileName, bytes: file.size) {
                     if let index = clips.firstIndex(where: { $0.id == row.id }) {
-                        clips[index].data = nil
+                        clips[index].file = nil
                         clips[index].fileName = nil
                     }
                 }
 
-                UploadPreviewPlayer(data: data, fileName: row.fileName, isVideo: false, onStartPlaying: onStartPlaying)
+                UploadPreviewPlayer(fileURL: file.url, fileName: row.fileName, isVideo: false, onStartPlaying: onStartPlaying)
                     // Fresh player if a different file is picked into this row.
                     .id(row.fileName)
             } else {
@@ -1290,8 +1292,7 @@ struct UploadPreviewPlayer: View {
     @State private var current: Double = 0
     @State private var duration: Double = 0
     @State private var isSeeking = false
-    @State private var timeObserver: Any?
-    @State private var endObserver: (any NSObjectProtocol)?
+    @State private var observers = InlinePlayerObservers()
     /// Set when the preview is dismissed before staging finishes, so the late
     /// staging task cleans up after itself instead of leaking a player + file.
     @State private var tornDown = false
@@ -1479,7 +1480,7 @@ struct UploadPreviewPlayer: View {
 
         // Both callbacks are delivered on the main queue (`queue: .main`), so
         // hopping onto the main actor is assumption, not a thread switch.
-        timeObserver = p.addPeriodicTimeObserver(
+        observers.time = p.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main
         ) { time in
             MainActor.assumeIsolated {
@@ -1502,7 +1503,7 @@ struct UploadPreviewPlayer: View {
                 }
             }
         }
-        endObserver = NotificationCenter.default.addObserver(
+        observers.end = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
@@ -1517,10 +1518,10 @@ struct UploadPreviewPlayer: View {
         tornDown = true
         player?.pause()
         ExclusiveAudio.shared.end(token: audioToken)
-        if let timeObserver { player?.removeTimeObserver(timeObserver) }
-        timeObserver = nil
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
+        if let time = observers.time { player?.removeTimeObserver(time) }
+        observers.time = nil
+        if let end = observers.end { NotificationCenter.default.removeObserver(end) }
+        observers.end = nil
         player = nil
         if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
         tempURL = nil

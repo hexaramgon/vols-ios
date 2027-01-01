@@ -95,8 +95,6 @@ final class PlayerController {
               palettes[url] == nil, !paletteLoads.contains(url) else { return }
         paletteLoads.insert(url)
         defer { paletteLoads.remove(url) }
-        let span = PerfProbe.shared.begin("palette.neighbor", meta.title) // PERF-PROBE (temporary)
-        defer { PerfProbe.shared.end(span) }
         let palette = await Task.detached(priority: .utility) {
             Palette(colors: await meta.colors, mesh: await meta.meshColors)
         }.value
@@ -603,11 +601,6 @@ private extension PlayerController {
                 // One sound at a time: starting the main player stops any
                 // inline clip / voice note / sample preview (ExclusiveAudio).
                 if state.isPlaying, !self.state.isPlaying { ExclusiveAudio.shared.mainPlayerStarted() }
-                // PERF-PROBE (temporary)
-                if state.currentMediaID != self.state.currentMediaID {
-                    let meta = state.currentMediaID.flatMap { self.meta(for: $0) }
-                    PerfProbe.shared.mark("track.change", "\(meta?.title ?? "?") video=\(meta?.audioURL.map(MediaPlayer.isVideoURL) ?? false)")
-                }
                 self.state = state
                 // Whether the current queue item is a workspace file (vs a track).
                 self.currentFileId = self.fileIdByMediaId[state.currentMediaID?.value ?? ""]
@@ -721,7 +714,6 @@ private extension PlayerController {
             .switchToLatest()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] ready in
-                if ready { PerfProbe.shared.mark("video.ready") } // PERF-PROBE (temporary)
                 self?.videoPlaying = ready
             }
     }
@@ -791,9 +783,7 @@ private extension PlayerController {
             }
 
             // Read-ahead tracks already have theirs (see `loadPalette`).
-            let paletteSpan = PerfProbe.shared.begin("palette.current", meta.title) // PERF-PROBE (temporary)
             let palette = await palette(for: meta)
-            PerfProbe.shared.end(paletteSpan)
             let newColors = palette.colors
             let newMesh = palette.mesh
             // A newer track may have landed while the palette was extracted.
@@ -858,8 +848,6 @@ private extension PlayerController {
               videoPosters[url] == nil, !posterLoads.contains(url) else { return }
         posterLoads.insert(url)
         defer { posterLoads.remove(url) }
-        let span = PerfProbe.shared.begin("poster", meta(for: id)?.title ?? "?") // PERF-PROBE (temporary)
-        defer { PerfProbe.shared.end(span) }
         // 1. Saved from an earlier visit (survives relaunches): instant.
         let key = "video-poster|" + url.absoluteString
         if let saved = await Self.savedPoster(key) {
@@ -942,7 +930,6 @@ private extension PlayerController {
                 guard !Task.isCancelled, let self else { return }
                 await self.loadPalette(id)
             }
-            PerfProbe.shared.mark("neighbors.warmup") // PERF-PROBE (temporary)
             for id in neighbors {
                 guard !Task.isCancelled, let self else { return }
                 await self.loadVideoPoster(id)
@@ -991,7 +978,8 @@ private extension PlayerController {
            loaded.caseInsensitiveCompare(trackId) == .orderedSame { return }
         // Independent RPCs, fetched in parallel — serialized, every track skip
         // paid two round-trips before the like/save glyphs settled.
-        Task {
+        // Only while saving is shown (`FeatureFlags.saving`).
+        if FeatureFlags.saving { Task {
             // Saved state — separate RPC, mirrors the web's get_track_interaction_status.
             if let status = try? await supabaseService.getTrackInteractionStatus(trackId: trackId) {
                 guard state.currentMediaID?.value.caseInsensitiveCompare(trackId) == .orderedSame else { return }
@@ -999,7 +987,7 @@ private extension PlayerController {
                 // answer (it ignores ids with an optimistic write in flight).
                 library?.reconcileSaved(trackId: trackId, isSaved: status.isSaved)
             }
-        }
+        } }
         Task {
             do {
                 let detail = try await supabaseService.getTrackMetadata(trackId: trackId)

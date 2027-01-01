@@ -24,6 +24,14 @@ public struct ApiFeedTrack: Codable, Sendable, Identifiable {
     public let hasVisual: Bool?
     public let durationMs: Int?
     public let lookingForCollab: Bool?
+    /// A video's width ÷ height, if it was uploaded with it.
+    public let aspectRatio: Double?
+}
+
+/// A `get_spotlight_pool` row: someone Explore's Spotlight can pick.
+public struct ApiSpotlightCandidate: Codable, Sendable {
+    public let userId: String
+    public let hasVideo: Bool
 }
 
 /// A `get_open_to_collab_locations` row — the Collab map's opt-in locations.
@@ -52,5 +60,6 @@ public extension ApiFeedTrack {
         hasVisual = try c.decodeIfPresent(Bool.self, forKey: .hasVisual)
         durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
         lookingForCollab = try c.decodeIfPresent(Bool.self, forKey: .lookingForCollab)
+        aspectRatio = try c.decodeIfPresent(Double.self, forKey: .aspectRatio)
     }
 }

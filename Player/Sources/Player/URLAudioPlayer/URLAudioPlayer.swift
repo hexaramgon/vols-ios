@@ -65,7 +65,6 @@ final class URLAudioPlayer {
     /// to a new spot, so a playing seek dips the volume out, moves, and fades
     /// back in. Seeks landing during the dip just retarget it (rapid ±5 taps
     /// make one jump, not a stutter of cuts).
-    private var awaitingFirstTick = false // PERF-PROBE (temporary)
     private var seekFadeTask: Task<Void, Never>?
     private var seekFadeTarget: TimeInterval?
     /// A seek made while the current URL is still downloading / loading —
@@ -92,11 +91,14 @@ final class URLAudioPlayer {
     private var heldReadAhead: [URL: URL] = [:]
     /// The read-ahead window, nearest track first (see `readAhead`).
     private var readAheadOrder: [URL] = []
-    private var prefetchTasks: [URL: URLSessionDownloadTask] = [:]
+    private var prefetchTasks: [URL: (id: UUID, task: URLSessionDownloadTask)] = [:]
     /// Read-ahead whose link is still being resolved (keeps it from starting twice).
     private var prefetchResolving: Set<URL> = []
     /// Read-ahead videos whose audio is being extracted (same guard).
     private var videoPrefetchExtracting: Set<URL> = []
+    /// The current track, skipped to while it was still being read ahead: it
+    /// plays when that lands (starting over threw away what it already had).
+    private var awaitedPrefetch: URL?
 
     /// Exchanges a queued URL for a fetchable one just before downloading
     /// (set via `MediaPlayer.resolveMediaURL`). Downloads, the prefetch cache
@@ -367,6 +369,14 @@ final class URLAudioPlayer {
             let fetchURL = await self.fetchableURL(url)
             // Dropped from the read-ahead window while resolving.
             guard self.prefetchResolving.remove(url) != nil, let fetchURL else {
+                self.playAwaited(url)
+                self.pumpReadAhead()
+                return
+            }
+            // Skipped to meanwhile: it's the current track's own download now.
+            if self.awaitedPrefetch == url {
+                self.awaitedPrefetch = nil
+                self.startDownload(url, from: fetchURL)
                 self.pumpReadAhead()
                 return
             }
@@ -386,21 +396,33 @@ final class URLAudioPlayer {
     private func startPrefetch(_ url: URL, from fetchURL: URL, isVideo: Bool) {
         let session = isVideo ? Self.videoPrefetchSession : URLSession.shared
         let generation = AudioFileCache.generation
+        let id = UUID()
         let task = session.downloadTask(with: fetchURL) { [weak self] tmpURL, response, error in
             // Claimed synchronously here — see `claimDownload`.
             let outcome = Self.claimDownload(tmpURL, response: response, error: error, from: url, prefix: "prefetch-")
             Task { @MainActor [weak self] in
+                // Dropped and then wanted again, it has a newer download: that
+                // one has the slot (and any wait for this track).
+                let isLatest = self?.prefetchTasks[url]?.id == id
+                if isLatest { self?.prefetchTasks[url] = nil }
                 // Signed out meanwhile (or the player's gone): nobody owns it.
                 guard let self, AudioFileCache.generation == generation else {
                     if case let .file(local) = outcome { try? FileManager.default.removeItem(at: local) }
+                    if isLatest { self?.playAwaited(url) }
                     return
                 }
-                self.prefetchTasks[url] = nil
                 // Whatever the outcome, the next one in line can start.
                 defer { self.pumpReadAhead() }
-                guard case let .file(local) = outcome else { return }
-                if isVideo {
+                guard case let .file(local) = outcome else {
+                    if isLatest { self.playAwaited(url) }
+                    return
+                }
+                if self.awaitedPrefetch == url {
+                    self.awaitedPrefetch = nil
+                    await self.playDownloadedFile(local, for: url)
+                } else if isVideo {
                     await self.cacheVideoReadAhead(local, for: url, generation: generation)
+                    self.playAwaited(url)
                 } else if AudioFileCache.isCacheable(url) {
                     // Straight into the played-audio cache (the skip plays it
                     // from there): a relaunch keeps it — offline mode can still
@@ -414,8 +436,20 @@ final class URLAudioPlayer {
                 }
             }
         }
-        prefetchTasks[url] = task
+        prefetchTasks[url] = (id, task)
         task.resume()
+    }
+
+    private func isReadingAhead(_ url: URL) -> Bool {
+        prefetchTasks[url] != nil || prefetchResolving.contains(url) || videoPrefetchExtracting.contains(url)
+    }
+
+    /// The read-ahead the current track was waiting for is over, landed or
+    /// failed: play it the usual way (from the cache, else a new download).
+    private func playAwaited(_ url: URL) {
+        guard awaitedPrefetch == url, currentURL == url else { return }
+        awaitedPrefetch = nil
+        downloadAndPlay(remoteURL: url)
     }
 
     /// A read-ahead video also needs its audio extracted before it can play
@@ -469,11 +503,13 @@ final class URLAudioPlayer {
         return (video, audio)
     }
 
-    /// Drops read-ahead (in-flight or finished) for every URL not in `keep`.
+    /// Drops read-ahead (in-flight or finished) for every URL not in `keep` —
+    /// but never the one the current track is waiting for.
     func retainPrefetch(_ keep: Set<URL>) {
+        let keep = awaitedPrefetch.map { keep.union([$0]) } ?? keep
         prefetchResolving.formIntersection(keep)
-        for (url, task) in prefetchTasks where !keep.contains(url) {
-            task.cancel()
+        for (url, prefetch) in prefetchTasks where !keep.contains(url) {
+            prefetch.task.cancel()
             prefetchTasks[url] = nil
         }
         for (url, file) in heldReadAhead where !keep.contains(url) {
@@ -546,8 +582,6 @@ final class URLAudioPlayer {
 private extension URLAudioPlayer {
     /// Create a muted AVPlayer so the UI can show the video layer.
     func setupVideoDisplay(fileURL: URL) {
-        let span = PerfProbe.shared.begin("video.setup", fileURL.lastPathComponent) // PERF-PROBE (temporary)
-        defer { PerfProbe.shared.end(span) }
         let asset = AVURLAsset(url: fileURL)
         let item = AVPlayerItem(asset: asset)
         videoPlayerItem = item
@@ -613,8 +647,6 @@ private extension URLAudioPlayer {
     /// Extract the audio track from a video container into a temp .m4a
     /// that AudioKit's AudioPlayer (AVAudioFile) can open.
     func extractAudioTrack(from videoURL: URL) async throws -> URL {
-        let span = PerfProbe.shared.begin("video.extractAudio", videoURL.lastPathComponent) // PERF-PROBE (temporary)
-        defer { PerfProbe.shared.end(span) }
         let asset = AVURLAsset(url: videoURL)
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
@@ -652,8 +684,6 @@ private extension URLAudioPlayer {
 
 private extension URLAudioPlayer {
     func downloadAndPlay(remoteURL: URL) {
-        PerfProbe.shared.mark("audio.play", "\(remoteURL.lastPathComponent) video=\(isVideoMode) cached=\(AudioFileCache.file(for: remoteURL) != nil)") // PERF-PROBE (temporary)
-        awaitingFirstTick = true // PERF-PROBE (temporary)
         // Downloaded for offline: the app's own file, used in place for
         // audio (not owned here — tempFileURL stays nil, so it's never moved
         // or deleted). A video goes through the normal whole-file path on a
@@ -699,6 +729,12 @@ private extension URLAudioPlayer {
         }
         downloadTask?.cancel()
         downloadTask = nil
+        // Already being read ahead: that download carries on, first in line.
+        if isReadingAhead(remoteURL) {
+            awaitedPrefetch = remoteURL
+            prefetchTasks[remoteURL]?.task.priority = URLSessionTask.highPriority
+            return
+        }
         Task {
             guard let fetchURL = await self.fetchableURL(remoteURL) else {
                 guard self.currentURL == remoteURL else { return }
@@ -718,9 +754,7 @@ private extension URLAudioPlayer {
     }
 
     func startDownload(_ remoteURL: URL, from fetchURL: URL) {
-        let downloadSpan = PerfProbe.shared.begin("audio.download", remoteURL.lastPathComponent) // PERF-PROBE (temporary)
         let task = URLSession.shared.downloadTask(with: fetchURL) { [weak self] tmpURL, response, error in
-            PerfProbe.shared.end(downloadSpan) // PERF-PROBE (temporary)
             // Claimed synchronously here — see `claimDownload`.
             let outcome = Self.claimDownload(tmpURL, response: response, error: error, from: remoteURL)
             Task { @MainActor [weak self] in
@@ -775,9 +809,7 @@ private extension URLAudioPlayer {
             return
         }
         do {
-            try PerfProbe.shared.measure("audio.load", fileURL.lastPathComponent) { // PERF-PROBE (temporary)
-                try akPlayer.load(url: fileURL)
-            }
+            try akPlayer.load(url: fileURL)
         } catch {
             fail("Failed to load – \(error)")
             return
@@ -803,9 +835,26 @@ private extension URLAudioPlayer {
         }
         pendingStartTime = nil
 
+        // If the user paused while this was loading, stay paused (the file is
+        // loaded, so a later resume plays it from the start — or from where
+        // they seeked meanwhile). Otherwise play. Before the engine: started
+        // here with nothing to play, it ran until something stopped it.
+        guard shouldPlayWhenReady else {
+            // Nothing of this file is scheduled: Play has to schedule it, not
+            // carry on from a paused frame.
+            engineSoftPaused = false
+            if let startAt {
+                pausedAtTime = startAt
+                seekedWhilePaused = true
+                elapsedTime = startAt
+            }
+            setBuffering(false)
+            return
+        }
+
         do {
             if !engine.avEngine.isRunning {
-                try PerfProbe.shared.measure("audio.engineStart") { try engine.start() } // PERF-PROBE (temporary)
+                try engine.start()
             }
         } catch {
             fail("Engine start failed – \(error)")
@@ -814,18 +863,6 @@ private extension URLAudioPlayer {
 
         // Loaded — no longer buffering.
         setBuffering(false)
-
-        // If the user paused while this was loading, stay paused (the file is
-        // loaded, so a later resume plays it from the start — or from where
-        // they seeked meanwhile). Otherwise play.
-        guard shouldPlayWhenReady else {
-            if let startAt {
-                pausedAtTime = startAt
-                seekedWhilePaused = true
-                elapsedTime = startAt
-            }
-            return
-        }
 
         installCompletionHandler()
 
@@ -1389,10 +1426,6 @@ private extension URLAudioPlayer {
     }
 
     private func emitProgress() {
-        if awaitingFirstTick, akPlayer.isPlaying { // PERF-PROBE (temporary)
-            awaitingFirstTick = false
-            PerfProbe.shared.mark("audio.firstTick")
-        }
         // Only trust currentTime while the player is actually running — a tick
         // landing in the window between a system interruption stopping the
         // engine and the notification arriving would clobber the real position
@@ -1475,12 +1508,13 @@ private extension URLAudioPlayer {
     func cleanup(stopEngine: Bool = true) {
         downloadTask?.cancel()
         downloadTask = nil
+        awaitedPrefetch = nil
         // A skip (stopEngine == false) keeps the read-ahead; a full stop drops it.
         if stopEngine {
             // First, so a cancelled download finishing can't start the next one.
             readAheadOrder = []
             AudioFileCache.pin((currentURL.map { [$0] } ?? []) + readAheadOrder)
-            prefetchTasks.values.forEach { $0.cancel() }
+            prefetchTasks.values.forEach { $0.task.cancel() }
             prefetchTasks.removeAll()
             for file in heldReadAhead.values { try? FileManager.default.removeItem(at: file) }
             heldReadAhead.removeAll()

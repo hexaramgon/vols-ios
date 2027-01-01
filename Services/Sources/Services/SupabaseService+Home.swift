@@ -25,6 +25,26 @@ public extension SupabaseService {
         return try await cachedRpc("get_explore_artists", params: params, ttl: CacheTTL.medium)
     }
 
+    /// Who Explore's Spotlight picks from: every discoverable artist with a
+    /// public track that plays. The web and Android read the same list.
+    func getSpotlightPool() async throws -> [ApiSpotlightCandidate] {
+        try await cachedRpc("get_spotlight_pool", ttl: CacheTTL.medium)
+    }
+
+    /// The picked artists (up to 20), in the server's order, not `ids`'.
+    func getSpotlightArtists(ids: [String]) async throws -> [ApiExploreArtist] {
+        try await cachedRpc("get_spotlight_artists", params: ["p_ids": ids], ttl: CacheTTL.medium)
+    }
+
+    /// The last of each, even past their TTL (kept across launches).
+    func lastSpotlightPool() async -> [ApiSpotlightCandidate]? {
+        await lastCached("get_spotlight_pool")
+    }
+
+    func lastSpotlightArtists(ids: [String]) async -> [ApiExploreArtist]? {
+        await lastCached("get_spotlight_artists", params: ["p_ids": ids])
+    }
+
     /// My Network: releases from followed accounts, paged (web 24/page).
     func getFollowingFeedPage(limit: Int, offset: Int) async throws -> [ApiFeedTrack] {
         try await cachedRpc("get_following_feed", params: ["p_limit": limit, "p_offset": offset], ttl: CacheTTL.short)

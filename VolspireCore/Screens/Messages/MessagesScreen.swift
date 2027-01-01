@@ -29,6 +29,8 @@ struct MessagesScreen: View {
     @State private var archivedOpen = false
     /// The Messages tab's root (no back button), rather than a pushed page.
     var isTabRoot = false
+    /// The tab root's title dropdown (InboxTab).
+    var titleMenu: ScreenHeaderMenu?
     /// The inbox assembles itself on first load — folder rows, then each
     /// thread, settling in with the signup's blur-fade (`blurArrive`). Not
     /// after the skeleton has shown: the list just replaces it (a skeleton
@@ -64,7 +66,7 @@ struct MessagesScreen: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await inboxStore.refreshConversations() }
-        .modifier(MessagesHeader(isTabRoot: isTabRoot, onBack: { dismiss() }) { headerActions })
+        .modifier(MessagesHeader(isTabRoot: isTabRoot, titleMenu: titleMenu, onBack: { dismiss() }) { headerActions })
         // The page colour every other tab sits on (without it the inbox
         // showed the system's plain white / black).
         .background(Color.vBase.ignoresSafeArea())
@@ -470,6 +472,7 @@ private struct MessagesSkeleton: View {
 /// Pushed: back chevron + title, actions far right.
 private struct MessagesHeader<Actions: View>: ViewModifier {
     let isTabRoot: Bool
+    let titleMenu: ScreenHeaderMenu?
     let onBack: () -> Void
     @ViewBuilder let actions: () -> Actions
 
@@ -477,7 +480,7 @@ private struct MessagesHeader<Actions: View>: ViewModifier {
         if isTabRoot {
             content
                 // The Explore / Collab Board header.
-                .screenHeader("Messages", subtitle: "Your conversations and collabs") { actions() }
+                .screenHeader("Messages", subtitle: "Your conversations and collabs", titleMenu: titleMenu) { actions() }
                 .navigationBarHidden(true)
         } else {
             content.appNavBar(title: "Messages", onBack: onBack) { actions() }

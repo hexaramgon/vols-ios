@@ -39,7 +39,7 @@ struct TrackAnalyticsDetail: View {
 private extension TrackAnalyticsDetail {
     var header: some View {
         AnalyticsSubjectHeader(title: track.title, caption: headerCaption) {
-            ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: Radius.tile)
+            ArtworkView(.placeholder(track.coverURL, name: track.title), cornerRadius: Radius.tile, side: 64)
         }
     }
 

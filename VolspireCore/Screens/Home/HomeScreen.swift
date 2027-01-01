@@ -325,7 +325,9 @@ private struct ExploreTabScroll<Content: View>: View {
     var body: some View {
         ScrollView {
             content
+                .previewPageContent()
         }
+        .previewPage()
         .minimizesTabBarOnScroll()
         .scrollPosition($position)
         .scrollIndicators(.hidden)

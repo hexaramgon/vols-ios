@@ -21,6 +21,7 @@
 
 import AVFoundation
 import DesignSystem
+import Kingfisher
 import Player
 import Services
 import SharedUtilities
@@ -70,11 +71,20 @@ struct AutoplayPreview: View {
     /// Loaded but held (false): paused on its current frame, keeping its
     /// place — Explore's Spotlight pauses mid-swipe instead of resetting.
     var playing = true
+    /// Loaded ahead of its turn: paused on its first frame, unseen, so it's
+    /// moving the moment its turn starts. (Loading only then took longer than
+    /// most turns last while scrolling: the video never got to show.)
+    var waiting = false
 
     @State private var model = LoopingPreviewModel()
     /// Previews play only while the app's in front: another app or the lock
     /// screen stops them (with their sound); coming back picks them up again.
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(PlayerController.self) private var playerController
+
+    /// The open player hides the whole page. The page stays as it is under
+    /// there (nothing disappears), so a preview has to ask.
+    private var covered: Bool { playerController.coversScreen }
 
     var body: some View {
         // A grid has a card per track but plays one at a time: the player and
@@ -83,25 +93,30 @@ struct AutoplayPreview: View {
             .overlay {
                 if hasVideo, let player = model.player {
                     PreviewVideoLayer(player: player) { model.frameReady() }
-                        .opacity(model.showing ? 1 : 0)
-                        .animation(.easeOut(duration: 0.3), value: model.showing)
+                        .opacity(model.showing && !waiting ? 1 : 0)
+                        .animation(.easeOut(duration: 0.3), value: model.showing && !waiting)
                 }
             }
             .allowsHitTesting(false)
             .onChange(of: active, initial: true) { _, _ in update() }
             .onChange(of: sound) { _, _ in update() }
             .onChange(of: playing) { _, _ in update() }
+            .onChange(of: waiting) { _, _ in update() }
             .onChange(of: scenePhase) { _, _ in update() }
+            .onChange(of: covered) { _, _ in update() }
             .onDisappear { model.teardown() }
             .accessibilityHidden(true)
     }
 
     private func update() {
-        if active, scenePhase == .active {
-            model.play(url, hasVideo: hasVideo, sound: sound, playing: playing)
-        } else {
+        guard active || waiting, scenePhase == .active else {
             model.teardown()
+            return
         }
+        // Under the open player: held on its frame (it's there when the
+        // player's pulled down), and nothing new starts loading.
+        if covered, !model.loaded { return }
+        model.play(url, hasVideo: hasVideo, sound: sound, playing: playing && !waiting && !covered)
     }
 }
 
@@ -122,7 +137,7 @@ final class LoopingPreviewModel {
 
     @ObservationIgnored private var looper: AVPlayerLooper?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private(set) var loaded = false
     @ObservationIgnored private var soundOn = false
     @ObservationIgnored private var wantsPlay = true
     @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
@@ -143,6 +158,7 @@ final class LoopingPreviewModel {
             // off in place — no reload, so the picture never blinks. Held:
             // paused where it is.
             applyAudio()
+            applyBuffer()
             if playing { player?.play() } else { player?.pause() }
             return
         }
@@ -185,7 +201,15 @@ final class LoopingPreviewModel {
                 }
             }
             applyAudio()
+            applyBuffer()
             if wantsPlay { player.play() } else { player.pause() }
+        }
+    }
+
+    /// Held, it fetches only its opening seconds: it may never get to play.
+    private func applyBuffer() {
+        for item in looper?.loopingPlayerItems ?? [] {
+            item.preferredForwardBufferDuration = wantsPlay ? 0 : 3
         }
     }
 
@@ -201,8 +225,9 @@ final class LoopingPreviewModel {
 
 /// The preview grids' one-at-a-time rule: every card gets the same turn.
 ///
-/// Scrolling: cards take turns in reading order (left, right, next row), each
-/// for the same stretch of scroll — half a row (`scrollTurn`).
+/// Scrolling: cards take turns in reading order, each for the same stretch of
+/// scroll, as long a one as the page allows (PreviewPlan). The next ones load
+/// ahead (`upNext`), so a turn is spent playing, not loading.
 ///
 /// Still: when the page isn't moving, the turn passes to the next card on
 /// screen every `dwell` seconds, wrapping round. Not while the sound is on:
@@ -218,37 +243,58 @@ final class PreviewCoordinator {
     private(set) var activeId: String? {
         didSet { if activeId != oldValue { activeSince = .now } }
     }
+    /// The cards to have loaded and waiting: the next three the way the page
+    /// is moving (a video takes about two turns to load). Not the one just
+    /// left: a second player paused with its sound still open made every
+    /// change of turn drop frames.
+    private(set) var upNext: Set<String> = []
     private(set) var soundOn = false
     /// Whether sound should be on by itself right now — set by the grid.
     @ObservationIgnored var startsWithSound: () -> Bool = { false }
+    /// Whether the open player hides the grid right now — set by the grid.
+    @ObservationIgnored var isCovered: () -> Bool = { false }
 
     /// How long each card has the turn when the page is still.
     static let dwell: TimeInterval = 10
-    /// How much of a cover has to be in view for it to play. On most iPhones a
-    /// cover is whole for its entire turn; on short screens (or over the mini
-    /// player) this lets it keep its full turn with an edge tucked under.
+    /// How much of a cover is on screen for the whole of its turn.
     private static let minVisible: CGFloat = 0.75
 
-    /// Each card's place in reading order.
-    @ObservationIgnored private var rank: [String: Int] = [:]
     /// The grid's top on screen (global) — set by PreviewColumns.
     @ObservationIgnored var gridTop: CGFloat? {
-        didSet { if gridTop != oldValue { update() } }
+        didSet {
+            guard gridTop != oldValue else { return }
+            settleDirection()
+            update()
+        }
     }
 
     /// The chrome over the bottom of the screen (tab bar + mini player) —
     /// set by the grid from `PlayerController.contentBottomInset`.
     @ObservationIgnored var bottomInset: CGFloat = 0 {
-        didSet { if bottomInset != oldValue { update() } }
+        didSet { if bottomInset != oldValue { retime(keeping: false) } }
     }
 
-    /// Card top to the next row's card top, measured (captions grow with the
-    /// text size; every card's is the same height).
-    @ObservationIgnored private var rowStep: CGFloat = PreviewGrid.estimatedRowStep
+    /// The grid's cards in reading order, and where each one sits.
+    @ObservationIgnored private var ids: [String] = []
+    @ObservationIgnored private var rank: [String: Int] = [:]
+    @ObservationIgnored private var plan = PreviewPlan(covers: [], caption: 0, spacing: 0)
+    /// Another page of cards is on its way.
+    @ObservationIgnored private var more = false
+    /// Where the grid's top is on screen with the page scrolled all the way
+    /// up (`upperBound`) and all the way down.
+    @ObservationIgnored private var travel: ClosedRange<CGFloat>?
+    /// PreviewPlan's boundaries: card i's turn is `turns[i] ..< turns[i + 1]`.
+    @ObservationIgnored private var turns: [CGFloat] = []
 
-    /// Each eligible card's cover (global). Written every scroll frame, so
-    /// not observed — only `activeId` changing re-renders.
-    @ObservationIgnored private var spots: [String: CGRect] = [:]
+    /// The cards that can play: laid out, and not the main player's track.
+    @ObservationIgnored private var available: Set<String> = []
+    @ObservationIgnored private var movingDown = true
+    /// The furthest the page has got the way it's moving (a `gridTop`).
+    @ObservationIgnored private var furthest: CGFloat?
+    /// How far back from there counts as turning around. Less is a finger
+    /// wobbling or the page settling, and each turn swaps the three waiting
+    /// players for three others, loaded from scratch.
+    private static let turnTravel: CGFloat = 24
     /// What scrolling alone would pick; a new value hands the turn back to
     /// scrolling.
     @ObservationIgnored private var scrollPick: String?
@@ -264,49 +310,85 @@ final class PreviewCoordinator {
         return top ... max(top, bottom)
     }
 
-    /// The line turns follow: the middle of the stage, so a row plays from as
-    /// soon to as late as it's in view.
-    private static func focus(bottomInset: CGFloat) -> CGFloat {
-        let stage = stage(bottomInset: bottomInset)
-        return (stage.lowerBound + stage.upperBound) / 2
-    }
-
-    /// How much has to sit under the grid so its last card gets its turn too
-    /// (TikTok's grid never ends; ours does): the last row's middle has to
-    /// scroll half a turn above the focus line. Fill it with real content (the
-    /// profile's closing card), not blank.
-    /// `bottomInset`: the chrome already cleared (tab bar, mini player).
+    /// How much has to sit under a grid (PreviewPlan.endRoom), with
+    /// `bottomInset` of the screen's bottom already cleared.
     static func endRoom(bottomInset: CGFloat) -> CGFloat {
-        let below = UIScreen.size.height - bottomInset - focus(bottomInset: bottomInset)
-        return max(24, below + PreviewGrid.estimatedRowStep / 4
-            - PreviewGrid.coverHeight / 2 - PreviewGrid.captionHeight)
+        let stage = stage(bottomInset: bottomInset)
+        return PreviewPlan.endRoom(stage: stage.upperBound - stage.lowerBound)
     }
 
-    /// The grid's cards in reading order, whenever they change.
-    func setOrder(_ ids: [String]) {
+    /// The grid's cards, whenever they or the page around them change.
+    func layOut(_ ids: [String], _ plan: PreviewPlan, more: Bool, travel: ClosedRange<CGFloat>?) {
+        // More cards on the end: the turns already taken stay as they were,
+        // so nothing on screen changes hands by itself.
+        let extends = self.ids.count <= ids.count && ids.starts(with: self.ids)
+            && plan.cards.starts(with: self.plan.cards)
+        self.ids = ids
+        self.plan = plan
+        self.more = more
+        self.travel = travel
         rank = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        retime(keeping: extends)
+    }
+
+    /// `available`: the card's laid out and isn't the main player's track.
+    func report(_ id: String, available on: Bool) {
+        guard available.contains(id) != on else { return }
+        if on { available.insert(id) } else { available.remove(id) }
         update()
     }
 
-    /// `frame`: the card's frame, caption included (global); nil = out of the
-    /// running.
-    func report(_ id: String, frame: CGRect?) {
-        spots[id] = frame.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: PreviewGrid.coverHeight) }
-        if let frame { rowStep = frame.height + PreviewGrid.rowSpacing }
+    /// How far the page has scrolled the grid up past the top of the stage.
+    private var scrolled: CGFloat? {
+        gridTop.map { Self.stage(bottomInset: bottomInset).lowerBound - $0 }
+    }
+
+    /// Works the turns out again. `keeping`: up to the end of the current one,
+    /// once you've scrolled to it (a page still settling starts over).
+    private func retime(keeping: Bool) {
+        let stage = Self.stage(bottomInset: bottomInset)
+        let reach = travel.map { stage.lowerBound - $0.upperBound ... stage.lowerBound - $0.lowerBound }
+            ?? -.infinity ... .infinity
+        var kept: ArraySlice<CGFloat> = []
+        if keeping, let y = scrolled, let first = turns.first, y >= first, y > reach.lowerBound + 1 {
+            kept = turns.prefix(PreviewPlan.turn(at: y, in: turns) + 2)
+        }
+        turns = plan.turns(stage: stage.upperBound - stage.lowerBound, visible: Self.minVisible,
+                           reach: reach, more: more, kept: kept)
         update()
+    }
+
+    /// Which way the page is moving (`gridTop` falls as it moves down).
+    private func settleDirection() {
+        guard let gridTop else { furthest = nil; return }
+        guard let furthest else { self.furthest = gridTop; return }
+        let back = movingDown ? gridTop - furthest : furthest - gridTop
+        if back > Self.turnTravel { movingDown.toggle() }
+        if back <= 0 || back > Self.turnTravel { self.furthest = gridTop }
     }
 
     private func update() {
-        let pick = scrollTurn()
+        let turn = currentTurn
+        let pick = turn.flatMap(scrollTurn)
         if pick != scrollPick {
             scrollPick = pick
             rotated = nil
             if pick != nil { refreshSound() }
         }
         // A rotated-to card that left the screen gives the turn back.
-        if let r = rotated, visible[r] == nil { rotated = nil }
+        if let r = rotated, !(available.contains(r) && shown(r) >= Self.minVisible) { rotated = nil }
         let next = rotated ?? scrollPick
         if next != activeId { activeId = next }
+        lineUp()
+    }
+
+    /// Who loads next: the three after the one playing, or before the grid's
+    /// reached, its first three.
+    private func lineUp() {
+        let at = activeId.flatMap { rank[$0] } ?? -1
+        let ahead = movingDown || at < 0 ? [at + 1, at + 2, at + 3] : [at - 1, at - 2, at - 3]
+        let waiting = Set(ahead.filter(ids.indices.contains).map { ids[$0] })
+        if waiting != upNext { upNext = waiting }
     }
 
     /// Runs the still-page rotation while the grid is on screen (`.task`).
@@ -315,6 +397,8 @@ final class PreviewCoordinator {
         guard autoplays else { return }
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(500))
+            // Nobody's looking: the turn waits, and starts over after.
+            if isCovered() { activeSince = .now; continue }
             guard !soundOn, Date.now.timeIntervalSince(activeSince) >= Self.dwell else { continue }
             advance()
         }
@@ -343,38 +427,41 @@ final class PreviewCoordinator {
 
     // MARK: -
 
-    /// The cards in the running: enough of the cover on the stage.
-    private var visible: [String: CGRect] {
-        let stage = Self.stage(bottomInset: bottomInset)
-        return spots.filter { _, frame in
-            let shown = min(frame.maxY, stage.upperBound) - max(frame.minY, stage.lowerBound)
-            return shown >= frame.height * Self.minVisible
-        }
+    /// How much of a card's cover is on the stage, 0 ... 1.
+    private func shown(_ id: String) -> CGFloat {
+        guard let gridTop, let i = rank[id], plan.cards.indices.contains(i) else { return 0 }
+        let stage = Self.stage(bottomInset: bottomInset), card = plan.cards[i]
+        let top = gridTop + card.top
+        return max(0, min(top + card.cover, stage.upperBound) - max(top, stage.lowerBound)) / card.cover
     }
 
-    /// Whose turn it is, from scroll position alone.
-    ///
-    /// Rows are one height, so a row has the turn while its covers' middle is
-    /// within half a row of the focus line: its left card for the first half of that
-    /// stretch, its right card for the second. Each card's turn is therefore
-    /// exactly half a row of scrolling. If that card can't play (it's
-    /// the main player's track), the nearest one that can takes it.
-    private func scrollTurn() -> String? {
-        guard let gridTop else { return nil }
-        let past = Self.focus(bottomInset: bottomInset) - PreviewGrid.coverHeight / 2 - gridTop
-        let turn = Int((past / (rowStep / 2)).rounded(.down)) + 1
-        return visible.keys
+    /// Whose turn it is, from scroll position alone; nil before the first
+    /// card has come up.
+    private var currentTurn: Int? {
+        guard let y = scrolled, let first = turns.first,
+              y >= first || shown(ids[0]) >= Self.minVisible else { return nil }
+        return PreviewPlan.turn(at: y, in: turns)
+    }
+
+    /// The card that plays on that turn: its own, or if it can't (it's the
+    /// main player's track), the nearest one that can.
+    private func scrollTurn(_ turn: Int) -> String? {
+        available.filter { shown($0) >= 0.5 }
             .compactMap { id in rank[id].map { (id: id, rank: $0) } }
             .min { (abs($0.rank - turn), $0.rank) < (abs($1.rank - turn), $1.rank) }?.id
     }
 
+
     /// The next card on screen in reading order, wrapping.
     private func advance() {
-        let order = visible.keys.sorted { rank[$0] ?? .max < rank[$1] ?? .max }
+        let order = available.filter { shown($0) >= Self.minVisible }.sorted { rank[$0] ?? .max < rank[$1] ?? .max }
         guard order.count > 1 else { return }
         let i = activeId.flatMap { order.firstIndex(of: $0) } ?? -1
         rotated = order[(i + 1) % order.count]
         activeId = rotated
+        movingDown = true
+        furthest = gridTop
+        lineUp()
     }
 }
 
@@ -468,48 +555,146 @@ final class VideoFirstFrameCache {
 }
 
 /// The preview grids' layout (Explore's "Fresh from your community" and the
-/// profile's Selected work): two columns of matching 4:5 covers with their
-/// words underneath (PreviewCardCaption), one card previewing at a time.
+/// profile's Selected work): two columns, each cover the shape of its own
+/// media, with its words underneath (PreviewCardCaption), one card previewing
+/// at a time. The gaps are small so the media is big: a taller card also
+/// means a longer turn.
 enum PreviewGrid {
-    /// A cover's width ÷ height.
-    static let aspect: CGFloat = 4.0 / 5.0
+    /// The tallest and widest a cover goes (width ÷ height); media past
+    /// either is cropped to it. Landscape is shown square: at its own shape
+    /// it's the smallest card on the page.
+    static let shapes: ClosedRange<CGFloat> = 9.0 / 16.0 ... 1
     /// Screen edge ↔ card, and between the columns.
-    static let gutter: CGFloat = 12
+    static let gutter: CGFloat = 4
     /// Between a card's caption and the next card down.
     static let rowSpacing: CGFloat = 18
+    static let captionGap: CGFloat = 8
     static let cornerRadius: CGFloat = Radius.panel
 
-    /// A cover's height on this screen (two columns between gutters).
-    @MainActor static var coverHeight: CGFloat { (UIScreen.size.width - 3 * gutter) / 2 / aspect }
-    /// The caption under it, gap included, about.
-    static let captionHeight: CGFloat = 44
-    /// A row's height until the cards have been measured.
-    @MainActor static var estimatedRowStep: CGFloat { coverHeight + captionHeight + rowSpacing }
+    @MainActor static var columnWidth: CGFloat { (UIScreen.size.width - 3 * gutter) / 2 }
+
+    /// A cover's height for media of this shape. Whole points, so a column's
+    /// cards add up to exactly where PreviewPlan says they are.
+    @MainActor static func coverHeight(_ shape: CGFloat) -> CGFloat {
+        (columnWidth / min(max(shape, shapes.lowerBound), shapes.upperBound)).rounded()
+    }
 }
 
-/// The preview grids' two lazy columns (PreviewGrid), filled left, right, next
-/// row. `card` gets each item's index in `items`.
+/// The preview grids' two lazy columns (PreviewGrid). `card` gets each item's
+/// index in `items`, and draws its cover `PreviewGrid.coverHeight` tall.
 struct PreviewColumns<Item, Card: View>: View {
     let items: [Item]
     let id: (Item) -> String
-    /// Gets the reading order whenever the cards change.
+    /// The item's media's width ÷ height.
+    let shape: (Item) -> CGFloat
+    var cover: (Item) -> URL? = { _ in nil }
+    /// Another page of items is on its way.
+    var more = false
+    /// Gets the layout whenever it changes.
     var coordinator: PreviewCoordinator?
     @ViewBuilder let card: (Int, Item) -> Card
 
+    /// The words under a cover, measured (they grow with the text size; every
+    /// card's are the same height).
+    @State private var caption: CGFloat = 36
+    /// The grid's top on the page (PreviewPage).
+    @State private var pageTop: CGFloat?
+    @Environment(\.previewPageTravel) private var pageTravel
+
     private struct Entry: Identifiable { let id: String; let index: Int }
+    private struct Layout: Equatable {
+        let ids: [String]
+        let plan: PreviewPlan
+        let more: Bool
+        let travel: ClosedRange<CGFloat>?
+    }
 
     var body: some View {
+        let plan = PreviewPlan(covers: items.map { PreviewGrid.coverHeight(shape($0)) },
+                               caption: PreviewGrid.captionGap + caption, spacing: PreviewGrid.rowSpacing)
+        let travel = pageTop.flatMap { top in pageTravel.map { $0.lowerBound + top ... $0.upperBound + top } }
         HStack(alignment: .top, spacing: PreviewGrid.gutter) {
             ForEach(0 ..< 2, id: \.self) { column in
                 LazyVStack(spacing: PreviewGrid.rowSpacing) {
-                    ForEach(stride(from: column, to: items.count, by: 2).map { Entry(id: id(items[$0]), index: $0) }) { e in
+                    ForEach(items.indices.filter { plan.cards[$0].column == column }
+                        .map { Entry(id: id(items[$0]), index: $0) }) { e in
                         card(e.index, items[e.index])
+                            .frame(height: plan.cards[e.index].cover + plan.caption, alignment: .top)
+                            .onAppear { warmCovers(after: e.index) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .top)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { coordinator?.gridTop = $0 }
-        .onChange(of: items.map(id), initial: true) { _, ids in coordinator?.setOrder(ids) }
+        // Said outright: left to itself, a lazy column guesses the height of
+        // the cards it hasn't made yet, and laid the whole page out again
+        // each time a new one proved it wrong.
+        .frame(height: plan.height, alignment: .top)
+        .background(alignment: .top) {
+            PreviewCardCaption(title: " ", artist: " ", plays: 0)
+                .hidden()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { caption = $0 }
+        }
+        .onGeometryChange(for: PreviewGridPlace.self) {
+            PreviewGridPlace(screen: $0.frame(in: .global).minY, page: $0.frame(in: .named(PreviewPage.space)).minY)
+        } action: {
+            if $0.page != pageTop { pageTop = $0.page }
+            coordinator?.gridTop = $0.screen
+        }
+        .onChange(of: Layout(ids: items.map(id), plan: plan, more: more, travel: travel), initial: true) { _, new in
+            coordinator?.layOut(new.ids, new.plan, more: new.more, travel: new.travel)
+        }
+        .onChange(of: items.first.map(id), initial: true) { _, _ in warmCovers(after: -1) }
+    }
+
+    /// The next few cards' covers, ready to draw before they come up: decoded
+    /// as each card appeared, they dropped frames.
+    private func warmCovers(after index: Int) {
+        for item in items.dropFirst(index + 1).prefix(6) {
+            guard let url = cover(item) else { continue }
+            KFImage.prefetchDownsampled([url], side: PreviewGridCover.side(shape(item)), decoded: true)
+        }
+    }
+}
+
+/// A grid's top on screen, and on its page.
+private struct PreviewGridPlace: Equatable { let screen, page: CGFloat }
+
+// MARK: - The page a grid is on
+
+extension EnvironmentValues {
+    /// Where the page's top is on screen, scrolled all the way down ... up.
+    @Entry fileprivate var previewPageTravel: ClosedRange<CGFloat>?
+}
+
+extension View {
+    /// On the scroll view of a page with a preview grid: tells the grid how
+    /// far the page scrolls, so turns are only given scrolling there is.
+    func previewPage() -> some View { modifier(PreviewPage()) }
+    /// On that scroll view's content.
+    func previewPageContent() -> some View { coordinateSpace(.named(PreviewPage.space)) }
+}
+
+private struct PreviewPage: ViewModifier {
+    nonisolated static let space = "previewPage"
+
+    /// How far the page scrolls, end to end.
+    @State private var length: CGFloat?
+    /// The scroll view's top on screen: where the page's own top rests.
+    @State private var top: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.previewPageTravel, travel)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+            // Its length only: nothing here changes as it scrolls.
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                max(0, geo.contentSize.height + geo.contentInsets.top + geo.contentInsets.bottom - geo.visibleRect.height)
+            } action: { _, new in length = new }
+    }
+
+    private var travel: ClosedRange<CGFloat>? {
+        guard let length, let top else { return nil }
+        return top - length ... top
     }
 }

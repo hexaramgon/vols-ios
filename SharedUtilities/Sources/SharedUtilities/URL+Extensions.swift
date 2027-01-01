@@ -33,7 +33,7 @@ private actor ImageLoader {
     /// Callers are lock-screen artwork and colour extraction — neither needs
     /// the full-res original (~4MB decoded per 1024px cover, kept in the
     /// memory cache on every track change). 800px covers lock-screen art.
-    private let processor = DownsamplingImageProcessor(size: CGSize(width: 800, height: 800))
+    private let processor = ThumbnailProcessor(pixels: 800)
 
     private var loadingTasks: [URL: Task<UIImage?, Never>] = [:]
 

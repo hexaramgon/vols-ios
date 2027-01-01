@@ -55,9 +55,6 @@ final class FeedStore {
     private(set) var spotlightLoaded = false
     /// Which of their tracks each one starts on: a new number every load.
     private(set) var spotlightRound = 0
-    /// Who can be picked: artists with a video, and those with only audio.
-    private var spotlightVideo: [ExploreArtistItem] = []
-    private var spotlightAudio: [ExploreArtistItem] = []
     /// The day `spotlight` is for.
     private var spotlightDay = 0
     private var spotlightWanted = false
@@ -166,8 +163,6 @@ final class FeedStore {
         artistsGeneration += 1
         locationsGeneration += 1
         spotlight = []
-        spotlightVideo = []
-        spotlightAudio = []
         spotlightLoaded = false
         spotlightWanted = false
         spotlightGeneration += 1
@@ -198,8 +193,7 @@ final class FeedStore {
     func loadInitial() async {
         async let home: Void = loadHomeData()
         async let artistsDone: Void = loadArtistsIfNeeded()
-        async let collab: Void = loadCollabTracksIfNeeded()
-        _ = await (home, artistsDone, collab)
+        _ = await (home, artistsDone)
     }
 
     /// Popular / Short tracks / Snippets only — the Library tab's lists —
@@ -366,53 +360,77 @@ final class FeedStore {
 
     func loadSpotlightIfNeeded() async {
         guard !spotlightLoaded else { return }
+        await showLastSpotlight()
+        // Already up from last time: only a different five starts it over.
+        await reloadSpotlight(keepsRound: spotlightLoaded)
+    }
+
+    private func reloadSpotlightIfUsed() async {
+        guard spotlightWanted else { return }
+        await service.invalidateSpotlightCache()
         await reloadSpotlight()
     }
 
-    private func reloadSpotlightIfUsed() async { if spotlightWanted { await reloadSpotlight() } }
-
-    /// Who can be spotlit — every discoverable artist with a track that plays
-    /// — then the day's five. (It was the five most-followed, every time.)
-    private func reloadSpotlight() async {
-        spotlightWanted = true
-        spotlightGeneration += 1
+    /// Today's five from the last responses (kept on disk), at once instead of
+    /// the skeleton. Only today's: yesterday's would be swapped out from
+    /// under you a moment later.
+    private func showLastSpotlight() async {
         let generation = spotlightGeneration
-        async let peopleRows = try? service.getExploreArtists(roles: [], limit: 200, offset: 0, discoverableOnly: true)
-        async let trackRows = spotlightTracks()
-        let (people, feed) = await (peopleRows, trackRows)
-        guard generation == spotlightGeneration, !Task.isCancelled else { return }
-        // A failed refresh keeps the day's five that are up.
-        if people == nil || feed == nil, !spotlight.isEmpty, spotlightDay == Self.today { return }
-        let found = people.map(mapArtists) ?? artists
-        // Failed with nothing to show: keep what's up; the next load retries.
+        let day = Self.today
+        guard let pool = await service.lastSpotlightPool() else { return }
+        let five = pickSpotlight(from: pool, day: day)
+        guard !five.isEmpty, let rows = await service.lastSpotlightArtists(ids: five),
+              generation == spotlightGeneration, !spotlightLoaded else { return }
+        let found = inOrder(five, mapArtists(rows))
         guard !found.isEmpty else { return }
-        let tracks = (feed ?? []).filter { $0.audioURL != nil }
-        let withTrack = Set(tracks.compactMap { $0.artistId?.lowercased() })
-        let withVideo = Set(tracks.filter(\.hasVisual).compactMap { $0.artistId?.lowercased() })
-        spotlightVideo = found.filter { withVideo.contains($0.id.lowercased()) }
-        spotlightAudio = found.filter {
-            let id = $0.id.lowercased()
-            // The tracks didn't load: anyone, rather than no one.
-            return withTrack.isEmpty || (withTrack.contains(id) && !withVideo.contains(id))
-        }
+        spotlight = found
+        spotlightDay = day
         spotlightRound = Int.random(in: 1 ... Int.max)
-        pickSpotlight()
-        // Picked without everything: not the day's real five, so the next
-        // return to Explore tries again.
-        if people == nil || feed == nil { spotlightDay = 0 }
         spotlightLoaded = true
     }
 
-    /// Every public track, not a random page of them: everyone has to pick
-    /// from the same artists to get the same five.
-    private func spotlightTracks() async -> [HomeTrack]? {
-        var rows: [ApiFeedTrack] = []
-        for page in 0 ..< 10 {
-            guard let next = try? await service.getHomeFeed(seed: 0, limit: Self.maxPage, offset: page * Self.maxPage) else { return nil }
-            rows += next
-            if next.count < Self.maxPage { break }
+    /// Who can be spotlit — every discoverable artist with a track that plays
+    /// (`get_spotlight_pool`) — then the day's five. (It was the five
+    /// most-followed, every time.)
+    private func reloadSpotlight(keepsRound: Bool = false) async {
+        spotlightWanted = true
+        spotlightGeneration += 1
+        let generation = spotlightGeneration
+        let day = Self.today
+        let fetched = await fetchSpotlight(day: day)
+        guard generation == spotlightGeneration, !Task.isCancelled else { return }
+        if let fetched {
+            let same = keepsRound && fetched.map(\.id) == spotlight.map(\.id)
+            if spotlight != fetched { spotlight = fetched }
+            spotlightDay = day
+            if !same { spotlightRound = Int.random(in: 1 ... Int.max) }
+        } else {
+            // A failed refresh keeps the day's five that are up.
+            if !spotlight.isEmpty, spotlightDay == day { return }
+            // Failed with nothing to show: five of the Collab tab's artists,
+            // rather than no one. Not the day's real five, so the next return
+            // to Explore tries again. None of those either: keep what's up.
+            let five = pickSpotlight(video: [], audio: artists.map { $0.id.lowercased() }, day: day)
+            guard !five.isEmpty else { return }
+            spotlight = inOrder(five, artists)
+            spotlightDay = 0
+            spotlightRound = Int.random(in: 1 ... Int.max)
         }
-        return mapFeed(rows)
+        spotlightLoaded = true
+    }
+
+    /// nil = a request failed.
+    private func fetchSpotlight(day: Int) async -> [ExploreArtistItem]? {
+        guard let pool = try? await service.getSpotlightPool() else { return nil }
+        let five = pickSpotlight(from: pool, day: day)
+        guard !five.isEmpty else { return [] }
+        guard let rows = try? await service.getSpotlightArtists(ids: five) else { return nil }
+        return inOrder(five, mapArtists(rows))
+    }
+
+    /// `people` in the picked order (the server sends them in its own).
+    private func inOrder(_ ids: [String], _ people: [ExploreArtistItem]) -> [ExploreArtistItem] {
+        ids.compactMap { id in people.first { $0.id.lowercased() == id } }
     }
 
     /// Past midnight with the app open: the new day's five.
@@ -430,44 +448,46 @@ final class FeedStore {
         return Int((calendar.date(from: parts)?.timeIntervalSince1970 ?? 0) / 86400)
     }
 
-    /// Plays the week out from its first day, so nobody comes up twice in a
-    /// week (while there are enough artists).
-    private func pickSpotlight() {
-        let today = Self.today
+    private func pickSpotlight(from pool: [ApiSpotlightCandidate], day: Int) -> [String] {
+        pickSpotlight(video: pool.filter(\.hasVideo).map { $0.userId.lowercased() },
+                      audio: pool.filter { !$0.hasVideo }.map { $0.userId.lowercased() }, day: day)
+    }
+
+    /// The day's five, by (lowercased) id: artists with a video first, `audio`
+    /// fills in. Plays the week out from its first day, so nobody comes up
+    /// twice in a week (while there are enough artists). The web and Android
+    /// pick the same way (web: lib/spotlight.ts) — change all three together.
+    private func pickSpotlight(video: [String], audio: [String], day today: Int) -> [String] {
         var shown = Set<String>()
-        var five: [ExploreArtistItem] = []
+        var five: [String] = []
         for day in (today - today % 7) ... today {
-            five = Array(Self.shuffled(spotlightVideo.filter { !shown.contains($0.id) }, day: day).prefix(Self.spotlightSize))
+            five = Array(Self.shuffled(video.filter { !shown.contains($0) }, day: day).prefix(Self.spotlightSize))
             if five.count < Self.spotlightSize {
                 // Everyone's had a turn: start over, after the few left.
-                let left = Set(five.map(\.id))
+                let left = Set(five)
                 shown = []
-                five += Self.shuffled(spotlightVideo.filter { !left.contains($0.id) }, day: day).prefix(Self.spotlightSize - five.count)
-                five += Self.shuffled(spotlightAudio, day: day).prefix(Self.spotlightSize - five.count)
+                five += Self.shuffled(video.filter { !left.contains($0) }, day: day).prefix(Self.spotlightSize - five.count)
+                five += Self.shuffled(audio, day: day).prefix(Self.spotlightSize - five.count)
             }
-            shown.formUnion(five.map(\.id))
+            shown.formUnion(five)
         }
         // Your own turn: you see the day's next artist instead.
-        if let me = service.currentUserId, let mine = five.firstIndex(where: { $0.id.lowercased() == me }) {
-            let taken = shown.union(five.map(\.id))
-            if let next = Self.shuffled(spotlightVideo + spotlightAudio, day: today).first(where: { !taken.contains($0.id) }) {
+        if let me = service.currentUserId?.lowercased(), let mine = five.firstIndex(of: me) {
+            if let next = Self.shuffled(video + audio, day: today).first(where: { !shown.contains($0) }) {
                 five[mine] = next
             } else {
                 five.remove(at: mine)
             }
         }
-        spotlight = five
-        spotlightDay = today
+        return five
     }
 
     /// The day's order: the same on every device (`Hasher` differs per launch).
-    private static func shuffled(_ people: [ExploreArtistItem], day: Int) -> [ExploreArtistItem] {
-        let keyed: [(key: UInt64, artist: ExploreArtistItem)] = people.map { a in
-            (key: stableHash("\(day)|\(a.id.lowercased())"), artist: a)
-        }
+    private static func shuffled(_ ids: [String], day: Int) -> [String] {
+        let keyed: [(key: UInt64, id: String)] = ids.map { id in (key: stableHash("\(day)|\(id)"), id: id) }
         return keyed
-            .sorted { $0.key == $1.key ? $0.artist.id < $1.artist.id : $0.key < $1.key }
-            .map(\.artist)
+            .sorted { $0.key == $1.key ? $0.id < $1.id : $0.key < $1.key }
+            .map(\.id)
     }
 
     /// FNV-1a, mixed once more at the end.
@@ -571,9 +591,29 @@ final class FeedStore {
         let rows = try await service.getHomeFeed(seed: feedSeed, limit: limit, offset: cursor.offset)
         next.offset += rows.count
         next.atEnd = rows.count < limit
-        return (mapFeed(rows).filter { $0.audioURL != nil }, next)
+        return (await shaped(mapFeed(rows).filter { $0.audioURL != nil }), next)
     }
 
+    /// Each video with its real shape, read before the cards are laid out:
+    /// none of them changes size once it's showing. Also signs the page's
+    /// media, so its previews start without waiting for that.
+    private func shaped(_ tracks: [HomeTrack]) async -> [HomeTrack] {
+        let media = tracks.compactMap(\.audioURL)
+        let signing = Task { await storage.signTrackMedia(media) }
+        let new = VideoShapes.shared.unread(tracks.filter(\.hasVisual).compactMap(\.audioURL))
+        if !new.isEmpty {
+            await signing.value
+            await VideoShapes.shared.read(new, limit: .seconds(4))
+        }
+        return tracks.map { track in
+            var track = track
+            if track.hasVisual { track.shape = VideoShapes.shared.shape(of: track.audioURL) ?? VideoShapes.usual }
+            return track
+        }
+    }
+
+    /// Not called: nothing shows these any more (`openCollabTrack` is their
+    /// only reader). Call it from `loadInitial` again if something does.
     func loadCollabTracksIfNeeded() async {
         guard !collabTracksLoaded else { return }
         collabTracksLoaded = true
@@ -657,6 +697,8 @@ final class FeedStore {
     func refreshAfterBlockChange() async {
         let hadFollowing = followingLoaded
         let hadLocations = locationsLoaded
+        // Whoever was blocked mustn't come back with the next launch's Spotlight.
+        await service.invalidateSpotlightCache()
         async let home: Void = refreshAfterOwnPost()
         async let artistsDone: Void = reloadArtists()
         _ = await (home, artistsDone)
@@ -679,8 +721,6 @@ final class FeedStore {
         freshTracks.removeAll(where: theirs)
         artists.removeAll { $0.id.lowercased() == id }
         spotlight.removeAll { $0.id.lowercased() == id }
-        spotlightVideo.removeAll { $0.id.lowercased() == id }
-        spotlightAudio.removeAll { $0.id.lowercased() == id }
         artistLocations.removeAll { $0.artist.id.lowercased() == id }
     }
 
@@ -735,12 +775,14 @@ final class FeedStore {
 
     private func mapFeed(_ apiTracks: [ApiFeedTrack]) -> [HomeTrack] {
         apiTracks.map { t in
-            HomeTrack(
+            let media = storage.trackMediaURL(t.audioUrl)
+            VideoShapes.shared.note(t.aspectRatio, for: media)
+            return HomeTrack(
                 id: t.id,
                 title: t.title,
                 artist: t.artist ?? "unknown",
                 coverURL: url(t.coverUrl),
-                audioURL: storage.trackMediaURL(t.audioUrl),
+                audioURL: media,
                 streams: t.streams,
                 durationMs: t.durationMs,
                 artistId: t.artistId,

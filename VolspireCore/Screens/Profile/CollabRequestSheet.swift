@@ -146,7 +146,7 @@ private extension CollabRequestSheet {
             viewModel.toggleCollabTrack(track.id)
         } label: {
             HStack(spacing: 11) {
-                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8)
+                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8, side: 38)
                     .frame(width: 38, height: 38)
                 Text(track.title).font(.appFont.trackTitle).foregroundStyle(Color.vTextRow).lineLimit(1)
                 Spacer(minLength: 8)

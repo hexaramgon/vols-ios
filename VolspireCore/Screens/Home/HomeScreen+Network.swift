@@ -106,7 +106,7 @@ private struct LatestDropCard: View {
         let playing = playback.showsPause(track)
         HStack(alignment: .top, spacing: 14) {
             Button { playback.toggle(track, feed) } label: {
-                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: 96)
                     .frame(width: 96, height: 96)
                     .coverShadow()
             }
@@ -187,7 +187,7 @@ private struct ReleaseRow: View {
         let active = playback.isActive(track)
         HStack(spacing: 14) {
             Button { playback.toggle(track, feed) } label: {
-                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8)
+                ArtworkView(track.coverURL.map { .webImage($0) } ?? .album, cornerRadius: 8, side: 44)
                     .frame(width: 44, height: 44)
                     .playingCoverOverlay(active: active, playing: playback.isPlaying, cornerRadius: 8)
                     .coverShadow()

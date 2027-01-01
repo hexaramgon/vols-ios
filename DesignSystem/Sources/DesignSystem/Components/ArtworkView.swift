@@ -6,6 +6,7 @@
 
 import AVFoundation
 import Kingfisher
+import SharedUtilities
 import SwiftUI
 
 public struct ArtworkView: View {
@@ -29,9 +30,10 @@ public struct ArtworkView: View {
     /// the difference between ~1.5MB and ~35MB of memory per cover.
     @State private var measuredSide: CGFloat
 
-    /// `side`: the display size when the caller already knows it — the very
-    /// first frame then asks the cache for the right downsampled copy (no
-    /// placeholder flash when a cover another view already loaded remounts).
+    /// `side`: the display size. Pass it whenever the frame is a known number —
+    /// the very first frame then asks the cache for the right downsampled copy
+    /// (no placeholder flash when a cover another view already loaded
+    /// remounts). Without it, loading waits until the view has been measured.
     public init(_ artwork: Artwork, cornerRadius: CGFloat = 8, background: Color = Color(.palette.artworkBackground), videoAspectFit: Bool = false, loadingPlaceholder: Bool = false, fadeIn: Bool = true, side: CGFloat? = nil) {
         self.artwork = artwork
         self.cornerRadius = cornerRadius
@@ -51,7 +53,7 @@ public struct ArtworkView: View {
         let px = min(stepped(side) * UIScreen.displayScale, 1400)
         ImagePrefetcher(
             urls: urls,
-            options: [.processor(DownsamplingImageProcessor(size: CGSize(width: px, height: px))), .cacheOriginalImage]
+            options: [.processor(ThumbnailProcessor(pixels: px)), .cacheOriginalImage]
         ).start()
     }
 
@@ -82,7 +84,10 @@ public struct ArtworkView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .aspectRatio(1.0, contentMode: .fit)
-                } else {
+                } else if measuredSide > 0 {
+                    // Not before the size is known: loading at a guessed size
+                    // first fetched and decoded every cover twice, and kept
+                    // the copy nobody saw.
                     webImage(url)
                 }
 
@@ -130,7 +135,8 @@ public struct ArtworkView: View {
     /// here, synchronously — a prefetched cover that had dropped out of
     /// memory otherwise still blinked the loading tile for a frame on skip.
     private func memoryCachedImage(_ url: URL) -> UIImage? {
-        let processor = DownsamplingImageProcessor(size: CGSize(width: targetPx, height: targetPx))
+        guard measuredSide > 0 else { return nil }
+        let processor = ThumbnailProcessor(pixels: targetPx)
         let cache = KingfisherManager.shared.cache
         if let image = cache.retrieveImageInMemoryCache(
             forKey: url.cacheKey,
@@ -165,7 +171,7 @@ public struct ArtworkView: View {
                     .shimmering()
                 }
             }
-            .setProcessor(DownsamplingImageProcessor(size: CGSize(width: targetPx, height: targetPx)))
+            .setProcessor(ThumbnailProcessor(pixels: targetPx))
             // Keep the original cached too, so a prefetched (un-processed)
             // cover is reused here and downsampled from disk — no second
             // network fetch when the cell scrolls in.
@@ -201,13 +207,10 @@ public struct ArtworkView: View {
             .foregroundStyle(Color.iconSecondary)
     }
 
-    /// Target decode size in pixels: the measured side (or a sane default before
-    /// the first layout pass) times the screen scale, hard-capped so even the
-    /// full-screen now-playing cover never decodes more than it can display.
-    private var targetPx: CGFloat {
-        let side = measuredSide > 0 ? measuredSide : 200
-        return min(side * UIScreen.displayScale, 1400)
-    }
+    /// Target decode size in pixels: the measured side times the screen scale,
+    /// hard-capped so even the full-screen now-playing cover never decodes more
+    /// than it can display.
+    private var targetPx: CGFloat { min(measuredSide * UIScreen.displayScale, 1400) }
 
     /// A video rendered at its native aspect ratio — no square cover background/border.
     private var isAspectFitVideo: Bool {

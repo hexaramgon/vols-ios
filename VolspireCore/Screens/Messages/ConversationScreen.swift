@@ -153,7 +153,12 @@ struct ConversationScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await viewModel?.mergeLatestNow() } }
         }
-        .onChange(of: isActiveRootTab) { _, _ in syncVisibility() }
+        .onChange(of: isActiveRootTab) { _, active in
+            syncVisibility()
+            // Back from another tab: the poll skipped this thread meanwhile.
+            // (Back from a pushed page, `.task` starts over and loads it.)
+            if active, isOnScreen { Task { await viewModel?.mergeLatestNow() } }
+        }
         .onAppear {
             isOnScreen = true
             syncVisibility()

@@ -83,7 +83,7 @@ struct AddToReleaseSheet: View {
         } label: {
             HStack(spacing: 12) {
                 ArtworkView(.placeholder(storage.resolveTrackUrl(release.coverUrl).flatMap { URL(string: $0) },
-                                         name: release.title), cornerRadius: Radius.tile)
+                                         name: release.title), cornerRadius: Radius.tile, side: 44)
                     .frame(width: 44, height: 44)
                 Text(release.title).font(.appFont.trackTitle).foregroundStyle(Color.vText).lineLimit(1)
                 Spacer(minLength: 8)

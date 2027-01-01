@@ -106,7 +106,16 @@ struct RegisterScreen: View {
         .photosPicker(isPresented: $showAvatarPicker, selection: $avatarItem, matching: .images)
         .photosPicker(isPresented: $showBannerPicker, selection: $bannerItem, matching: .images)
         .onChange(of: avatarItem) { _, item in
-            loadImage(item) { image in
+            guard let item else { return }
+            Task {
+                // Only what the circle shows, at the size Edit Profile saves —
+                // a whole camera photo was uploaded, and everyone who saw this
+                // avatar downloaded it.
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      let image = await Task.detached(priority: .userInitiated, operation: {
+                          UIImage.centerSquare(from: data, side: 1024)
+                      }).value
+                else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.72)) { viewModel.avatarImage = image }
             }
         }

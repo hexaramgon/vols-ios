@@ -579,7 +579,7 @@ private extension MarketplaceDetailScreen {
             Group {
                 if let url {
                     KFImage.url(url)
-                        .setProcessor(DownsamplingImageProcessor(size: CGSize(width: 1200, height: 1200)))
+                        .setProcessor(ThumbnailProcessor(pixels: 1200))
                         .resizable()
                         .scaledToFill()
                 } else if let gradient = coverGradient {
@@ -764,7 +764,7 @@ private extension MarketplaceDetailScreen {
     func packCover(side: CGFloat) -> some View {
         Group {
             if let url = storage.resolveTrackUrl(coverPath).flatMap({ URL(string: $0) }) {
-                ArtworkView(.webImage(url), cornerRadius: 0)
+                ArtworkView(.webImage(url), cornerRadius: 0, side: side)
             } else {
                 PlaylistCoverFallback(name: title, icon: nil)
             }

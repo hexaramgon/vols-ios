@@ -401,7 +401,7 @@ struct ReleaseReorderSheet: View {
                 .foregroundStyle(Color.vText3)
                 .frame(width: 18)
             ArtworkView(storage.resolveTrackUrl(track.coverUrl).flatMap { URL(string: $0) }.map { .webImage($0) } ?? .album,
-                        cornerRadius: Radius.tile)
+                        cornerRadius: Radius.tile, side: 44)
                 .frame(width: 44, height: 44)
             Text(track.title).font(.appFont.trackTitle).foregroundStyle(Color.vText).lineLimit(1)
             Spacer(minLength: 0)
@@ -483,7 +483,7 @@ struct ReleaseAddTracksSheet: View {
         } label: {
             HStack(spacing: 12) {
                 ArtworkView(storage.resolveTrackUrl(track.coverUrl).flatMap { URL(string: $0) }.map { .webImage($0) } ?? .album,
-                            cornerRadius: Radius.tile)
+                            cornerRadius: Radius.tile, side: 44)
                     .frame(width: 44, height: 44)
                 Text(track.title).font(.appFont.trackTitle).foregroundStyle(Color.vText).lineLimit(1)
                 Spacer(minLength: 8)

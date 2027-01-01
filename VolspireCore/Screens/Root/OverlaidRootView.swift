@@ -7,6 +7,7 @@
 import DesignSystem
 import Foundation
 import Kingfisher
+import SharedUtilities
 import SwiftUI
 
 struct OverlaidRootView: View {
@@ -427,7 +428,7 @@ private extension OverlaidRootView {
             let px = side * UIScreen.displayScale
             if let img = ImageCache.default.retrieveImageInMemoryCache(
                 forKey: key,
-                options: [.processor(DownsamplingImageProcessor(size: CGSize(width: px, height: px)))]
+                options: [.processor(ThumbnailProcessor(pixels: px))]
             ) { return img }
         }
         return ImageCache.default.retrieveImageInMemoryCache(forKey: key)

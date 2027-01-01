@@ -76,26 +76,12 @@ Judgement call for the next person: the shadow, material and cover changes are r
 on their own. Only `neighborWarmup` (delayed read-ahead) has a visible trade-off; revert it
 if fast feed swipes look worse.
 
-## Temporary diagnostics: PERF-PROBE (remove when done)
+## Diagnostics: PERF-PROBE (removed 2026-12-31)
 
-- **What it is:** `SharedUtilities/Sources/SharedUtilities/PerfProbe.swift`. It runs in Debug only; in Release it needs env `QA_PERF`.
-- **What it records:**
-  - A `CADisplayLink` frame monitor that logs `‼︎ HITCH`.
-  - `window(name)` one-second summaries: frames, hitches, worst frame, process CPU, and the top 5 threads by CPU, named or labelled by mach priority.
-  - `mark` / `begin` / `end` timeline events, also emitted as os_signposts.
-- **Where it writes:**
-  - Documents/perf.log on the device. The previous launch's log is kept as perf-previous.log.
-  - The Xcode console, as lines prefixed `PERF`.
-- **Hooks, all tagged `PERF-PROBE`:**
-  - `VolspireApp.init` calls `start()`.
-  - `PlayerStageModel.toggleFullScreen` opens a window.
-  - `PlayerController`: track.change, video.ready, and the palette and poster spans, plus neighbors.warmup.
-  - `URLAudioPlayer`: audio.play, download, load, engineStart, video.setup, extractAudio and firstTick.
-  - `RegularNowPlaying`: feedPage wash and fallback marks.
-  - `NowPlayingBackground`: the meshWash.render span.
-- **To remove:** `grep -rn "PERF-PROBE" VolspireCore Player SharedUtilities`. Delete those lines (some are
-  2–3 line blocks), then delete `PerfProbe.swift`. In `MeshWashCache.render` the span lines are tagged, so keep the
-  rest of that function.
+The in-app logger behind the `device-log-*.log` files: a `CADisplayLink` frame monitor (`HITCH` lines), one-second
+window summaries (frames, hitches, worst frame, CPU by thread) and a timeline of player events, written to
+Documents/perf.log. To measure again, take `PerfProbe.swift` and its `PERF-PROBE` call sites from git
+(last in commit 511c642).
 
 ### Getting data off the phone
 

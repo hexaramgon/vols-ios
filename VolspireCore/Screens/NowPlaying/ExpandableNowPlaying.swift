@@ -26,7 +26,6 @@ struct ExpandableNowPlaying: View {
     @State private var drag = PlayerDragState()
     /// Full-screen mode + the feed swipe.
     @State private var stage = PlayerStageModel()
-    @Environment(\.scenePhase) private var scenePhase
     /// Settings → "Low Power Visualizer": renders the visualizer at the lean
     /// 1.25× profile. Live — flipping it while watching rebuilds on the spot.
     @AppStorage(SettingsKeys.visualizerLowPower) private var visualizerLowPower = false
@@ -123,9 +122,8 @@ struct ExpandableNowPlaying: View {
             }
             // Full-screen (swipe) mode is a feed: the page you're on loops
             // until you swipe away, instead of moving on by itself when the
-            // track ends. Only while the app is in front — in the background
-            // or on the lock screen the queue plays through as usual.
-            .onChange(of: expanded && stage.stageFullScreen && scenePhase == .active, initial: true) { _, loops in
+            // track ends. (With the app in front — the player checks that.)
+            .onChange(of: expanded && stage.stageFullScreen, initial: true) { _, loops in
                 model.player?.loopsCurrentTrack = loops
             }
             .onChange(of: model.state.currentMediaID?.value) { _, _ in

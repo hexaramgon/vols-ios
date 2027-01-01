@@ -15,6 +15,8 @@ import SharedUtilities
 import SwiftUI
 
 struct WorkspaceScreen: View {
+    /// The title's dropdown, when it shares a tab with Messages (InboxTab).
+    var titleMenu: ScreenHeaderMenu?
     @Environment(Router.self) var router
     @Environment(PlayerController.self) private var playerController
     @Environment(WorkspaceStore.self) var workspaceStore
@@ -55,8 +57,9 @@ struct WorkspaceScreen: View {
                         workspaceContent
                             .loadingCrossfade(workspaceStore.foldersLoaded)
                     }
-                    // Tight under the 44pt header bar (Settings' spacing).
-                    .padding(.top, 4)
+                    // Tight under the 44pt header bar (Settings' spacing);
+                    // clear of the two-line one's subtitle.
+                    .padding(.top, titleMenu == nil ? 4 : 14)
                     .padding(.bottom, playerController.contentBottomInset + 24)
                     // Activity overview open: a tap anywhere outside closes it
                     // (buttons inside still win; inactive when closed).
@@ -72,7 +75,8 @@ struct WorkspaceScreen: View {
                 }
             }
             // Glass header; the folders scroll under it (scroll-edge blur).
-            .screenHeader("Workspace") {
+            // Sharing a tab with Messages, it has the same kind of header.
+            .screenHeader("Workspace", subtitle: titleMenu == nil ? nil : "Your folders and files", titleMenu: titleMenu) {
                 // Search opens the folder filter under the header (the field
                 // used to sit there permanently).
                 if !workspaceStore.folders.isEmpty {

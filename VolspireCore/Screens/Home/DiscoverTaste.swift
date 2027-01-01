@@ -14,7 +14,6 @@
 //
 
 import DesignSystem
-import Kingfisher
 import SwiftUI
 
 // MARK: - Taste model
@@ -206,7 +205,7 @@ struct DiscoverTasteSection: View {
                 let step = Self.reelTile + Self.reelGap
                 HStack(spacing: Self.reelGap) {
                     ForEach(Array(reel.enumerated()), id: \.offset) { _, t in
-                        ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.panel)
+                        ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.panel, side: Self.reelTile)
                             .frame(width: Self.reelTile, height: Self.reelTile)
                             .coverShadow()
                     }
@@ -240,7 +239,7 @@ struct DiscoverTasteSection: View {
     }
 
     private func cover(_ t: HomeTrack) -> some View {
-        ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.panel)
+        ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.panel, side: Self.coverSize)
             .frame(width: Self.coverSize, height: Self.coverSize)
             .overlay(alignment: .bottomTrailing) {
                 LucideIcon(playback.showsPause(t) ? .pauseFill : .playFill, .md)
@@ -257,7 +256,7 @@ struct DiscoverTasteSection: View {
         VStack(spacing: 14) {
             ZStack {
                 ForEach(Array(pool.prefix(3).enumerated()), id: \.element.id) { i, t in
-                    ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                    ArtworkView(t.coverURL.map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: 96)
                         .frame(width: 96, height: 96)
                         .rotationEffect(.degrees(Double(i - 1) * 12))
                         .offset(x: CGFloat(i - 1) * 54, y: i == 1 ? -6 : 6)
@@ -390,8 +389,9 @@ struct DiscoverTasteSection: View {
         let landing = strip.count
         strip.append(target)
         strip += (0 ..< 3).compactMap { _ in pool.randomElement() }
-        // Warm the covers so the strip isn't blank tiles mid-spin.
-        ImagePrefetcher(urls: strip.compactMap(\.coverURL)).start()
+        // Warm the covers so the strip isn't blank tiles mid-spin — at the
+        // reel's own size: whole covers pushed the ones on screen out of memory.
+        ArtworkView.prefetch(strip.compactMap(\.coverURL), side: Self.reelTile)
 
         dragX = 0
         reel = strip

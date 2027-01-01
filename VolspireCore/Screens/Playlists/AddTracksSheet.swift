@@ -85,7 +85,7 @@ struct AddTracksSheet: View {
             Task { await add(track) }
         } label: {
             HStack(spacing: 12) {
-                ArtworkView(libraryStore.coverURL(for: track).map { .webImage($0) } ?? .album, cornerRadius: Radius.tile)
+                ArtworkView(libraryStore.coverURL(for: track).map { .webImage($0) } ?? .album, cornerRadius: Radius.tile, side: 44)
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.appFont.trackTitle).foregroundStyle(Color.vText).lineLimit(1)

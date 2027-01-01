@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
 
 public enum SupabaseConfig {
     public static let baseURL = "https://api.volspire.com"
-    public static let apiKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhrem5rZHhoeW56cm13dXB1ZmF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDY2NzE3MDYsImV4cCI6MjA2MjI0NzcwNn0.yiRjLdzjAAAFJFfLT60ebqXeIF3mvj-UO8qtFq-Tyac"
+    public static let apiKey = "sb_publishable_7X0Z-crChBLzuA8JqYcucw_2KbxuWCP"
 }
 
 // MARK: - Shared Supabase Client
@@ -81,6 +81,12 @@ public final class SupabaseService: Sendable {
         await cache.removeAll(matching: "rpc:get_collab_tracks")
         await cache.removeAll(matching: "rpc:get_explore_artists")
         await cache.removeAll(matching: "rpc:get_user_folders")
+    }
+
+    /// The Spotlight's saved responses, which the next launch opens on. Not
+    /// part of the above: a post or an edit would leave it nothing to open on.
+    public func invalidateSpotlightCache() async {
+        await cache.removeAll(matching: "rpc:get_spotlight_")
     }
 
     /// Drops every cached pack response — the marketplace list
@@ -1215,6 +1221,7 @@ public final class SupabaseService: Sendable {
         credits: [TrackCreditInput],
         tags: [String],
         durationMs: Int?,
+        aspectRatio: Double? = nil,
         paidTiers: [TrackTierInput],
         assets: [TrackAssetUpload],
         lookingForCollab: Bool,
@@ -1277,6 +1284,11 @@ public final class SupabaseService: Sendable {
             ]
         }
 
+        var metadata: [String: Any] = ["tags": tags]
+        // A video's shape goes with it, so the grids can lay its card out
+        // without opening the file first.
+        if isVideo, let aspectRatio { metadata["aspect_ratio"] = aspectRatio }
+
         let params: [String: Any] = [
             "p_title": title,
             "p_audio_url": mediaPath,
@@ -1289,7 +1301,7 @@ public final class SupabaseService: Sendable {
             "p_credits": credits.isEmpty
                 ? NSNull()
                 : credits.map { ["user_id": $0.userId, "role": $0.role] },
-            "p_metadata": ["tags": tags],
+            "p_metadata": metadata,
             "p_duration_ms": durationMs ?? NSNull(),
             "p_tiers": tiersPayload,
             "p_looking_for_collab": lookingForCollab,
@@ -1778,27 +1790,39 @@ public final class SupabaseService: Sendable {
         folder: String,
         userId: String
     ) async throws -> [[String: String]] {
-        var rows: [[String: String]] = []
-        for clip in clips {
-            // A newly-attached file (data) wins, so replacing a clip's audio takes;
-            // otherwise keep the existing path.
-            guard let data = clip.data, let fileName = clip.fileName else {
-                if let existing = clip.existingFileUrl {
-                    rows.append(["title": clip.title, "file_url": existing])
-                }
-                continue
+        // Streamed from disk, a few at a time; the rows keep the clips' order.
+        var rows = [[String: String]?](repeating: nil, count: clips.count)
+        try await withThrowingTaskGroup(of: (Int, [String: String]?).self) { group in
+            for (index, clip) in clips.enumerated() {
+                if index >= Self.clipUploadsAtOnce, let (done, row) = try await group.next() { rows[done] = row }
+                group.addTask { (index, try await self.uploadClipRow(clip, folder: folder, userId: userId)) }
             }
-            let ext = Self.safeStorageExt(fileName)
-            let path = try await uploadToStorage(
-                .postUploads,
-                path: "\(folder)/\(userId.lowercased())/\(UUID().uuidString).\(ext)",
-                data: data,
-                contentType: Self.audioMimeType(forExt: ext),
-                upsert: true
-            )
-            rows.append(["title": clip.title, "file_url": path])
+            for try await (done, row) in group { rows[done] = row }
         }
-        return rows
+        return rows.compactMap { $0 }
+    }
+
+    private static let clipUploadsAtOnce = 3
+
+    /// nil for a clip with no file at all.
+    private func uploadClipRow(
+        _ clip: ListingAttachmentEdit,
+        folder: String,
+        userId: String
+    ) async throws -> [String: String]? {
+        // A newly-attached file wins, so replacing a clip's audio takes;
+        // otherwise keep the existing path.
+        guard let file = clip.file, let fileName = clip.fileName else {
+            return clip.existingFileUrl.map { ["title": clip.title, "file_url": $0] }
+        }
+        let ext = Self.safeStorageExt(fileName)
+        let path = try await uploadToStorage(
+            .postUploads,
+            path: "\(folder)/\(userId.lowercased())/\(UUID().uuidString).\(ext)",
+            fileURL: file.url,
+            contentType: Self.audioMimeType(forExt: ext)
+        )
+        return ["title": clip.title, "file_url": path]
     }
 
     private func uploadClipRows(
@@ -1807,7 +1831,7 @@ public final class SupabaseService: Sendable {
         userId: String
     ) async throws -> [[String: String]] {
         try await uploadClipRows(
-            clips.map { ListingAttachmentEdit(title: $0.title, existingFileUrl: nil, data: $0.data, fileName: $0.fileName) },
+            clips.map { ListingAttachmentEdit(title: $0.title, existingFileUrl: nil, file: $0.file, fileName: $0.fileName) },
             folder: folder,
             userId: userId
         )
@@ -1839,12 +1863,12 @@ public final class SupabaseService: Sendable {
     public struct ListingAttachmentUpload: Sendable {
         public let title: String
         public let fileName: String
-        public let data: Data
+        public let file: PickedFileCopy
 
-        public init(title: String, fileName: String, data: Data) {
+        public init(title: String, fileName: String, file: PickedFileCopy) {
             self.title = title
             self.fileName = fileName
-            self.data = data
+            self.file = file
         }
     }
 
@@ -1890,12 +1914,12 @@ public final class SupabaseService: Sendable {
     public struct ListingAttachmentEdit: Sendable {
         public let title: String
         public let existingFileUrl: String?
-        public let data: Data?
+        public let file: PickedFileCopy?
         public let fileName: String?
-        public init(title: String, existingFileUrl: String?, data: Data?, fileName: String?) {
+        public init(title: String, existingFileUrl: String?, file: PickedFileCopy?, fileName: String?) {
             self.title = title
             self.existingFileUrl = existingFileUrl
-            self.data = data
+            self.file = file
             self.fileName = fileName
         }
     }

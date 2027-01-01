@@ -45,6 +45,31 @@ public enum SecurityScopedFile {
     }
 }
 
+/// A picked file copied into the app's temp directory, held on disk until a
+/// later upload. The copy is deleted once nothing holds it any more (replaced,
+/// removed, posted, or the form closed).
+public final class PickedFileCopy: Sendable {
+    public let url: URL
+    /// Bytes.
+    public let size: Int
+
+    /// Copies on a background thread (a big file, or one in a slow provider,
+    /// would freeze the form). nil when scoped access is denied; throws
+    /// `FileTooLargeError` over `maxBytes`.
+    public static func copy(of picked: URL, maxBytes: Int? = nil) async throws -> PickedFileCopy? {
+        try await Task.detached(priority: .userInitiated) {
+            try SecurityScopedFile.stage(picked, maxBytes: maxBytes).map(PickedFileCopy.init)
+        }.value
+    }
+
+    private init(_ url: URL) {
+        self.url = url
+        size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+    }
+
+    deinit { try? FileManager.default.removeItem(at: url) }
+}
+
 /// A file over its upload cap. The message is user-facing.
 public struct FileTooLargeError: LocalizedError, Sendable {
     public let maxBytes: Int
