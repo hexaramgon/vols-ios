@@ -165,7 +165,7 @@ struct FolderContentsScreen: View {
         // Full screen, like the other edit pages.
         .fullScreenCover(isPresented: $viewModel.showEdit) { editSheet }
         // "Publish as pack" downloading the folder.
-        .refreshChip(viewModel.isPreparingPack, topInset: ViewConst.safeAreaInsets.top + 52)
+        .refreshChip(viewModel.isPreparingPack, topInset: ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight)
         .sheet(isPresented: $viewModel.showMembers) { ManageMembersSheet(viewModel: viewModel) }
         .sheet(isPresented: $viewModel.showShareLink) {
             FolderShareLinkSheet(folderId: viewModel.folderId, folderName: viewModel.folderName,

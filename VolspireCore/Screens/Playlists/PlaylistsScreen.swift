@@ -83,7 +83,7 @@ struct PlaylistsScreen: View {
     /// The iOS 26 soft scroll-edge blur, fading in as the hero scrolls away.
     private var collapsingTitleBar: some View {
         ScrollEdgeBackdrop()
-            .frame(height: ViewConst.safeAreaInsets.top + 44)
+            .frame(height: ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight)
             .opacity(titleBarOpacity)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)

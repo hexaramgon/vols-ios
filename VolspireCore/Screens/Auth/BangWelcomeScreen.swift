@@ -46,7 +46,7 @@ struct BangWelcomeScreen: View {
             VStack(spacing: 18) {
                 Spacer(minLength: 0)
 
-                Text("An NYC platform to find other artists")
+                Text("Make music with artists near you")
                     .font(.appCallout)
                     .foregroundStyle(BangInk.bone)
                     .multilineTextAlignment(.center)

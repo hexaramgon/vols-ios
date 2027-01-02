@@ -18,7 +18,11 @@ public extension ViewConst {
     static let gridPaddings: CGFloat = 8
     /// Header action-icon glyph size (bell / search / messages / "…" in header
     /// rows), used app-wide.
-    static let headerIconSize: CGFloat = 26
+    static let headerIconSize: CGFloat = 27
+    /// Space over a header's controls, under the status bar.
+    static let headerTopPadding: CGFloat = 6
+    /// Space under a header's controls, before the page starts.
+    static let headerBottomPadding: CGFloat = 8
     /// A header action's tap target (HeaderIconButton) — also the title row's
     /// height, so a header with no actions is as tall as one with them.
     static let headerButtonSize: CGFloat = 42
@@ -32,10 +36,10 @@ public extension ViewConst {
     /// is chosen for the Lucide rendering.
     static let backIconSize: CGFloat = 32
     static let compactNowPlayingHeight: CGFloat = 56
-    /// Height of the screen header band (title / back row) — the web's 53px
-    /// header. Background canvas @0.7 + blur (or opaque `vBar`), bottom
+    /// Height of a screen header below the status bar: its 44pt control row
+    /// with the space over and under it. Background canvas @0.7 + blur (or opaque `vBar`), bottom
     /// hairline `vDivider`.
-    static let headerBandHeight: CGFloat = 53
+    static let headerBandHeight: CGFloat = headerTopPadding + 44 + headerBottomPadding
 
     /// The window's safe-area insets, as SwiftUI measured them at the app
     /// root (`measuresSafeArea()`). Never read from UIKit here: this is called

@@ -50,7 +50,7 @@ private struct AppNavBar<Trailing: View>: ViewModifier {
     @State private var scrollY: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
 
-    private var barHeight: CGFloat { ViewConst.safeAreaInsets.top + 44 }
+    private var barHeight: CGFloat { ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight }
 
     private var barOpacity: Double {
         guard collapsing else { return 1 }
@@ -154,6 +154,8 @@ private struct AppNavBar<Trailing: View>: ViewModifier {
             .padding(.horizontal, 64)
         }
         .frame(height: 44)
+        .padding(.top, ViewConst.headerTopPadding)
+        .padding(.bottom, ViewConst.headerBottomPadding)
     }
 }
 

@@ -126,7 +126,7 @@ struct MediaCollectionScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) { topBar }
         // The header runs under the top bar, hiding the system spinner.
-        .refreshChip(isRefreshing, topInset: ViewConst.safeAreaInsets.top + 52)
+        .refreshChip(isRefreshing, topInset: ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight)
         .enableSwipeBack()
         .task {
             viewModel.player = dependencies.mediaPlayer
@@ -365,7 +365,7 @@ private extension MediaCollectionScreen {
             }
         }
         .padding(.horizontal, ViewConst.screenPaddings)
-        .padding(.top, ViewConst.safeAreaInsets.top + 44 + 12)
+        .padding(.top, ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight + 12)
         .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.vDivider).frame(height: 1) }
@@ -651,8 +651,9 @@ private extension MediaCollectionScreen {
             }
             .padding(.horizontal, 16)
             .frame(height: 44)
+            .padding(.bottom, ViewConst.headerBottomPadding)
         }
-        .frame(height: ViewConst.safeAreaInsets.top + 44)
+        .frame(height: ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight)
         .ignoresSafeArea(edges: .top)
     }
 }

@@ -296,7 +296,7 @@ struct ProfilePortfolio: View {
         .padding(.horizontal, pad)
     }
 
-    /// The quiet "+ Add" / "+ New" pill at a section title's end.
+    /// The black "+ Add" / "+ New" pill at a section title's end.
     private func pillButton(_ title: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -304,10 +304,10 @@ struct ProfilePortfolio: View {
                 Text(title)
             }
             .font(.appSubheadlineSemibold)
-            .foregroundStyle(Color.vText)
+            .foregroundStyle(Color.vOnInverse)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
-            .background(Color.vControl, in: Capsule())
+            .background(Color.vInverse, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -501,7 +501,8 @@ private struct PortfolioWorkCard: View {
     private var preview: some View {
         if let url = track.audioURL {
             AutoplayPreview(url: url, hasVideo: track.hasVisual, active: showsVideo || sound,
-                            sound: sound || (waiting && coordinator.soundOn), waiting: waiting)
+                            sound: sound || (waiting && coordinator.soundOn), waiting: waiting,
+                            onReady: { coordinator.ready(track.id, length: $0) })
         }
     }
 

@@ -36,7 +36,7 @@ struct HeaderIconButton: View {
     private var glassBody: some View {
         Button(action: action) {
             GlassCircleButtonLabel {
-                LucideIcon(icon, size: GlassChrome.glyphSize)
+                LucideIcon(icon, size: icon == .plus ? GlassChrome.plusGlyphSize : GlassChrome.glyphSize)
                     .foregroundStyle(Color.vText)
                     .overlay(alignment: .topTrailing) { unreadDot }
             }

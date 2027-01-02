@@ -135,6 +135,8 @@ extension View {
         scrollEdgeEffectStyle(.soft, for: .top)
             .safeAreaBar(edge: .top, spacing: 0) {
                 ScreenHeader(title, subtitle: subtitle, subtitleIcon: subtitleIcon, titleMenu: titleMenu, trailing: trailing)
+                    .padding(.top, ViewConst.headerTopPadding)
+                    .padding(.bottom, ViewConst.headerBottomPadding)
             }
     }
 }

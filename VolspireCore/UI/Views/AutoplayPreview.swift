@@ -75,6 +75,8 @@ struct AutoplayPreview: View {
     /// moving the moment its turn starts. (Loading only then took longer than
     /// most turns last while scrolling: the video never got to show.)
     var waiting = false
+    /// It's loaded and can play: how long it is, in seconds.
+    var onReady: (TimeInterval) -> Void = { _ in }
 
     @State private var model = LoopingPreviewModel()
     /// Previews play only while the app's in front: another app or the lock
@@ -116,6 +118,7 @@ struct AutoplayPreview: View {
         // Under the open player: held on its frame (it's there when the
         // player's pulled down), and nothing new starts loading.
         if covered, !model.loaded { return }
+        model.onReady = onReady
         model.play(url, hasVideo: hasVideo, sound: sound, playing: playing && !waiting && !covered)
     }
 }
@@ -140,6 +143,10 @@ final class LoopingPreviewModel {
     @ObservationIgnored private(set) var loaded = false
     @ObservationIgnored private var soundOn = false
     @ObservationIgnored private var wantsPlay = true
+    @ObservationIgnored var onReady: (TimeInterval) -> Void = { _ in }
+    /// `onReady` has been told about this load (the looper has several copies).
+    @ObservationIgnored private var toldReady = false
+    @ObservationIgnored private var looperObservation: NSKeyValueObservation?
     @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
     private func makePlayer() -> AVQueuePlayer {
         let player = AVQueuePlayer()
@@ -168,6 +175,7 @@ final class LoopingPreviewModel {
     func teardown() {
         loadTask?.cancel()
         loadTask = nil
+        looperObservation = nil
         itemObservations = []
         player?.pause()
         looper?.disableLooping()
@@ -176,6 +184,7 @@ final class LoopingPreviewModel {
         // Only on a change: every write redraws the card.
         if player != nil { player = nil }
         loaded = false
+        toldReady = false
         if showing { showing = false }
     }
 
@@ -191,19 +200,39 @@ final class LoopingPreviewModel {
             let item = AVPlayerItem(asset: AVURLAsset(url: playable))
             let player = makePlayer()
             self.player = player
-            looper = AVPlayerLooper(player: player, templateItem: item)
-            // The looper's copies get their tracks once ready — apply the
-            // audio state to each then (and to every later copy).
-            itemObservations = (looper?.loopingPlayerItems ?? []).map { looped in
-                looped.observe(\.status, options: [.initial, .new]) { [weak self] it, _ in
-                    guard it.status == .readyToPlay else { return }
-                    Task { @MainActor [weak self] in self?.applyAudio() }
-                }
+            let looper = AVPlayerLooper(player: player, templateItem: item)
+            self.looper = looper
+            // It makes its copies once it has read the file: none yet.
+            looperObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
+                guard looper.status == .ready else { return }
+                Task { @MainActor [weak self] in self?.watchCopies() }
             }
             applyAudio()
-            applyBuffer()
             if wantsPlay { player.play() } else { player.pause() }
         }
+    }
+
+    /// The looper's copies get their tracks once ready — apply the audio state
+    /// to each then.
+    private func watchCopies() {
+        itemObservations = (looper?.loopingPlayerItems ?? []).map { looped in
+            looped.observe(\.status, options: [.initial, .new]) { [weak self] it, _ in
+                guard it.status == .readyToPlay else { return }
+                let length = it.duration.seconds
+                Task { @MainActor [weak self] in
+                    self?.applyAudio()
+                    self?.tellReady(length)
+                }
+            }
+        }
+        applyAudio()
+        applyBuffer()
+    }
+
+    private func tellReady(_ length: TimeInterval) {
+        guard loaded, !toldReady else { return }
+        toldReady = true
+        onReady(length)
     }
 
     /// Held, it fetches only its opening seconds: it may never get to play.
@@ -229,9 +258,10 @@ final class LoopingPreviewModel {
 /// scroll, as long a one as the page allows (PreviewPlan). The next ones load
 /// ahead (`upNext`), so a turn is spent playing, not loading.
 ///
-/// Still: when the page isn't moving, the turn passes to the next card on
-/// screen every `dwell` seconds, wrapping round. Not while the sound is on:
-/// what you're listening to doesn't switch away.
+/// Still: when the page isn't moving, a card plays once through, or for
+/// `longestTurn` if it's longer, then the turn passes to the next card on
+/// screen, wrapping round. Not while the sound is on: what you're listening to
+/// doesn't switch away.
 ///
 /// `soundOn` is the grid-wide speaker (carries to the next card as on
 /// TikTok). On by itself when nothing else is playing (`PreviewSound`).
@@ -254,8 +284,9 @@ final class PreviewCoordinator {
     /// Whether the open player hides the grid right now — set by the grid.
     @ObservationIgnored var isCovered: () -> Bool = { false }
 
-    /// How long each card has the turn when the page is still.
-    static let dwell: TimeInterval = 10
+    /// The most a card gets when the page is still; a shorter preview gets its
+    /// own length.
+    private static let longestTurn: TimeInterval = 15
     /// How much of a cover is on screen for the whole of its turn.
     private static let minVisible: CGFloat = 0.75
 
@@ -301,11 +332,13 @@ final class PreviewCoordinator {
     /// Set by the still-page rotation; cleared when scrolling picks anew.
     @ObservationIgnored private var rotated: String?
     @ObservationIgnored private var activeSince = Date.now
+    /// How long each loaded preview is, in seconds.
+    @ObservationIgnored private var lengths: [String: TimeInterval] = [:]
 
     /// The part of the screen previews play in: under the top bar, above the
     /// tab bar / mini player.
     private static func stage(bottomInset: CGFloat) -> ClosedRange<CGFloat> {
-        let top = ViewConst.safeAreaInsets.top + 52
+        let top = ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight
         let bottom = UIScreen.size.height - max(bottomInset, ViewConst.safeAreaInsets.bottom)
         return top ... max(top, bottom)
     }
@@ -389,6 +422,21 @@ final class PreviewCoordinator {
         let ahead = movingDown || at < 0 ? [at + 1, at + 2, at + 3] : [at - 1, at - 2, at - 3]
         let waiting = Set(ahead.filter(ids.indices.contains).map { ids[$0] })
         if waiting != upNext { upNext = waiting }
+        // Everyone else has been let go, and loads again for their next turn.
+        lengths = lengths.filter { $0.key == activeId || waiting.contains($0.key) }
+    }
+
+    /// A card's preview has loaded. If its turn has already begun, it counts
+    /// from here: until now there was nothing to see.
+    func ready(_ id: String, length: TimeInterval) {
+        lengths[id] = length
+        if id == activeId { activeSince = .now }
+    }
+
+    /// How long the card that's playing has on a still page.
+    private var turnLength: TimeInterval {
+        guard let length = activeId.flatMap({ lengths[$0] }), length.isFinite, length > 0 else { return Self.longestTurn }
+        return min(length, Self.longestTurn)
     }
 
     /// Runs the still-page rotation while the grid is on screen (`.task`).
@@ -396,10 +444,12 @@ final class PreviewCoordinator {
     func run(autoplays: Bool) async {
         guard autoplays else { return }
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(500))
+            // Up to the moment it ends, so a short one doesn't start over first.
+            let left = turnLength - Date.now.timeIntervalSince(activeSince)
+            try? await Task.sleep(for: .seconds(left > 0 ? min(left, 0.5) : 0.5))
             // Nobody's looking: the turn waits, and starts over after.
             if isCovered() { activeSince = .now; continue }
-            guard !soundOn, Date.now.timeIntervalSince(activeSince) >= Self.dwell else { continue }
+            guard !soundOn, Date.now.timeIntervalSince(activeSince) >= turnLength else { continue }
             advance()
         }
     }

@@ -24,7 +24,10 @@ enum GlassChrome {
     static let buttonSize: CGFloat = 44
     /// Glyph size inside a glass bar button (the header glyphs run larger
     /// when bare; inside glass they read best around the SF 17pt weight).
-    static let glyphSize: CGFloat = 22
+    static let glyphSize: CGFloat = 23
+    /// The plus fills less of its box than the other glyphs, so it's drawn
+    /// larger to look their size.
+    static let plusGlyphSize: CGFloat = 30
     /// How far the edge blur runs below the bar before it has faded out.
     static let edgeFade: CGFloat = 24
 }

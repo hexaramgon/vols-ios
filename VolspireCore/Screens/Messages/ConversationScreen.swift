@@ -307,7 +307,7 @@ struct ConversationScreen: View {
         }
         .padding(.leading, 6)
         .padding(.trailing, ViewConst.screenPaddings)
-        .padding(.top, 4)
+        .padding(.top, ViewConst.headerTopPadding)
         .padding(.bottom, 12)
         .background {
             Color.vBase

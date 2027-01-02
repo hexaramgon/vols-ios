@@ -435,6 +435,9 @@ struct ExploreHeaderBand<Actions: View>: View {
                 .padding(.vertical, 2)
             }
             .padding(.horizontal, ViewConst.screenPaddings - 9)
+            .padding(.top, ViewConst.headerTopPadding)
+            // A tab row brings its own space.
+            .padding(.bottom, mode.tabs.count > 1 ? 0 : ViewConst.headerBottomPadding)
             .opacity(1 - Double(state.hidden / max(state.rowHeight, 1)))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.rowHeight = $0 }
             // One tab (collab-first's board) needs no tab row.

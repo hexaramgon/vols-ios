@@ -50,6 +50,11 @@ struct AppView: View {
                         // Saved-for-offline tracks: drop any deleted / made
                         // private while away (once signed in — see revalidate).
                         .task { await dependencies.downloadStore.revalidate() }
+                        // New screens for every sign-in. Without this, all
+                        // that told one session's from the next was this
+                        // `case`, and SwiftUI could bring the last ones back:
+                        // signing in reopened Settings, over empty tabs.
+                        .id(dependencies.sessionNumber)
                 case .needsProfile:
                     // Signed in with no profile row — finish the account before
                     // the app opens (see AuthManager.AuthState.needsProfile).

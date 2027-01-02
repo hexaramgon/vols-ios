@@ -117,12 +117,12 @@ struct ProfileScreen: View {
         .animation(.easeInOut(duration: 0.35), value: isError)
         .animation(.easeInOut(duration: 0.35), value: viewModel.isUnavailable)
         // The Settings-style bar: nothing over the hero at rest; the bar and
-        // the centred @username fade in together once you scroll. A back
-        // chevron only when this profile was pushed (the Profile tab is a
-        // main screen). Someone else's profile gets a glass "…" top-right
-        // for Remove collaborator / Report / Block.
+        // the centred @username fade in together once you scroll (no name on
+        // your own). A back chevron only when this profile was pushed (the
+        // Profile tab is a main screen). Someone else's profile gets a glass
+        // "…" top-right for Remove collaborator / Report / Block.
         .appNavBar(
-            title: viewModel.username,
+            title: isOwnProfile ? "" : viewModel.username,
             collapsing: true,
             fadeTitle: true,
             overlaysContent: true,
@@ -132,8 +132,13 @@ struct ProfileScreen: View {
         ) {
             if FeatureFlags.collabFirst {
                 // The portfolio hero's two capsules are the main actions;
-                // Settings (yours) / Share / "…" (theirs) ride the bar.
+                // "+" and Settings (yours) / Share / "…" (theirs) ride the bar.
                 if isOwnProfile {
+                    // Straight to a track, like Selected work's Add.
+                    HeaderIconButton(icon: .plus) {
+                        NotificationCenter.default.post(name: .openNewPost, object: "track")
+                    }
+                    .accessibilityLabel("Add track")
                     HeaderIconButton(icon: .settings) { router.navigateToSettings() }
                         .accessibilityLabel("Settings")
                 } else {
@@ -319,7 +324,7 @@ struct ProfileScreen: View {
         .scrollEdgeEffectHidden(true, for: .top)
         .refreshable { await runRefresh($isRefreshing) { await refreshEverything() } }
         // The hero runs under the nav bar, hiding the system spinner.
-        .refreshChip(isRefreshing, topInset: ViewConst.safeAreaInsets.top + 52)
+        .refreshChip(isRefreshing, topInset: ViewConst.safeAreaInsets.top + ViewConst.headerBandHeight)
     }
 }
 

@@ -59,11 +59,13 @@ struct ExploreSpotlightHero: View {
     @State private var inEarshot = true
     /// The carousel is being swiped: the playing video pauses where it is.
     @State private var swiping = false
-    /// Cards whose video is loaded (they've been the current card and haven't
-    /// left the screen since). Fully off screen, a card drops out — its
-    /// video resets, so it starts over from its first frame next time.
-    /// Keyed by slot.
+    /// Cards whose video is loaded: the current one, the ones either side of
+    /// it (once it has its own — `settledSlot`), and any that have been
+    /// current. Fully off screen, a card drops out — its video resets, so it
+    /// starts over from its first frame next time. Keyed by slot.
     @State private var loadedVideos: Set<String> = []
+    /// The ones of those that can play.
+    @State private var readyVideos: Set<String> = []
     @PreviewAutoplay private var autoplays
 
     /// Looping: the artists repeat `laps` times and it opens on the middle
@@ -84,6 +86,32 @@ struct ExploreSpotlightHero: View {
     /// The artist a slot shows.
     private func artistID(ofSlot key: String?) -> String? {
         key.flatMap { $0.split(separator: "|", maxSplits: 1).last.map(String.init) }
+    }
+
+    /// The current slot, once the carousel is still and its video can play (or
+    /// it has none to load): the cards either side can load theirs then,
+    /// without slowing it or the swipe down.
+    private var settledSlot: String? {
+        guard !swiping, let slot = currentSlot else { return nil }
+        if readyVideos.contains(slot) { return slot }
+        guard let artist = artists.first(where: { $0.id == artistID(ofSlot: slot) }),
+              profiles[artist.id] != nil else { return nil }
+        let pick = lineup(artist).first
+        let loads = pick.map { $0.hasVisual && !playback.isActive($0) } ?? false
+        return loads ? nil : slot
+    }
+
+    /// The videos a swipe either way lands on: paused on their first frame.
+    private func loadNeighbours(of slot: String) {
+        let keys = slots.map(\.id)
+        guard let at = keys.firstIndex(of: slot) else { return }
+        loadedVideos.formUnion([at - 1, at + 1].filter(keys.indices.contains).map { keys[$0] })
+    }
+
+    /// Leaving lets every video go. Back again, the current one loads first.
+    private func forgetNeighbours() {
+        loadedVideos.formIntersection([currentSlot].compactMap(\.self))
+        readyVideos = []
     }
 
     private static let side: CGFloat = 20
@@ -108,7 +136,9 @@ struct ExploreSpotlightHero: View {
                                 .task { await loadProfile(a.id) }
                                 // Out of sight entirely: reset its video.
                                 .onScrollVisibilityChange(threshold: 0.01) { visible in
-                                    if !visible { loadedVideos.remove(slot.id) }
+                                    guard !visible else { return }
+                                    loadedVideos.remove(slot.id)
+                                    readyVideos.remove(slot.id)
                                 }
                         }
                     }
@@ -144,10 +174,12 @@ struct ExploreSpotlightHero: View {
             .onDisappear {
                 onScreen = false
                 soundOn = false
+                forgetNeighbours()
             }
             // Another tab: same.
             .onChange(of: isActiveRootTab) { _, active in
                 soundOn = active && startsWithSound
+                if !active { forgetNeighbours() }
             }
             // Scrolled down the page: silent, and back when you scroll up.
             .onScrollVisibilityChange(threshold: 0.4) { inEarshot = $0 }
@@ -178,6 +210,10 @@ struct ExploreSpotlightHero: View {
             .onChange(of: currentID, initial: true) { _, id in
                 if let id = id ?? startSlot { loadedVideos.insert(id) }
             }
+            // Then the next ones, so they're moving as soon as you land on them.
+            .onChange(of: settledSlot, initial: true) { _, slot in
+                if let slot { loadNeighbours(of: slot) }
+            }
         }
     }
 
@@ -193,9 +229,10 @@ struct ExploreSpotlightHero: View {
         let video = pick?.hasVisual == true ? pick : nil
         let isCurrent = slot == currentSlot
         let inPlayer = video.map(playback.isActive) ?? false
-        // Loaded while it's been the current card and stayed on screen;
-        // PLAYING only while it's current and the carousel is still — a
-        // swipe pauses it on its frame, leaving the screen resets it.
+        // Loaded while it's current, next to it, or has been current and
+        // stayed on screen; PLAYING only while it's current and the carousel
+        // is still — a swipe pauses it on its frame, leaving the screen
+        // resets it.
         let videoLoaded = video != nil && loadedVideos.contains(slot) && onScreen && isActiveRootTab && !inPlayer
         // The collab composer over it: the video waits.
         let previewing = videoLoaded && isCurrent && !swiping && !collab.showCollabSheet
@@ -242,7 +279,8 @@ struct ExploreSpotlightHero: View {
                 if let video, let url = video.audioURL {
                     // Autoplay off: only once the speaker's been tapped.
                     AutoplayPreview(url: url, hasVideo: true, active: videoLoaded && (autoplays || soundOn),
-                                    sound: previewing && soundOn && inEarshot, playing: previewing)
+                                    sound: previewing && soundOn && inEarshot, playing: previewing,
+                                    onReady: { _ in readyVideos.insert(slot) })
                         .frame(width: cardWidth, height: cardHeight)
                         .clipped()
                         // The next track is a new video.
@@ -676,9 +714,17 @@ struct ExploreTopTracks: View {
                     .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
                 VStack(alignment: .leading, spacing: 4) {
                     // The old "Top today" tag's red: a hot tag, not an error.
-                    Text("#1 in your community")
+                    HStack(spacing: 4) {
+                        LucideIcon(.flame, .md)
+                        Text("#1 in your community")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
                     .font(.appCaptionBold)
                     .foregroundStyle(Color.vError)
+                    // One line: it runs into the empty 32pt before the play
+                    // button, so the flame moves nothing else.
+                    .padding(.trailing, -32)
                     Text(t.title)
                         .font(.appTitle3Bold)
                         .foregroundStyle(.white)
@@ -779,8 +825,8 @@ private struct ExploreInstantButtonStyle: ButtonStyle {
 
 // MARK: - Fresh tracks (the endless bottom)
 
-/// Explore's last section, endless: the newest tracks on Volspire, newest
-/// first, as the profile's grid — two tight columns of cards the shape of
+/// Explore's last section, endless: tracks from all over Volspire, shuffled,
+/// as the profile's grid — two tight columns of cards the shape of
 /// their media, one playing its preview at a time (with sound, unless a track is playing). More
 /// cards join as you near the end.
 ///
@@ -804,7 +850,7 @@ struct ExploreFreshTracks: View {
                     .font(.appFont.sectionTitle)
                     .foregroundStyle(Color.vText)
                     .accessibilityAddTraits(.isHeader)
-                Text("The newest work on Volspire, as it drops.")
+                Text("New music from artists on Volspire.")
                     .font(.appFootnote)
                     .foregroundStyle(Color.vText3)
             }
@@ -954,7 +1000,8 @@ private struct ExploreFreshCard: View {
             .overlay {
                 if let url = track.audioURL {
                     AutoplayPreview(url: url, hasVideo: track.hasVisual, active: showsVideo || sound,
-                                    sound: sound || (waiting && coordinator.soundOn), waiting: waiting)
+                                    sound: sound || (waiting && coordinator.soundOn), waiting: waiting,
+                                    onReady: { coordinator.ready(track.id, length: $0) })
                 }
             }
             .playingCoverOverlay(active: active, playing: playback.showsPause(track), cornerRadius: 0)

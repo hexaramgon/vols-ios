@@ -39,6 +39,11 @@ class Dependencies: Observable {
     /// Destructive actions (delete / block) — optimistic across the stores
     /// above, with a toast; see Stores/ContentActions.swift.
     let contentActions: ContentActions
+    /// Goes up every time the per-user state is wiped. It's the signed-in
+    /// screens' identity (AppView): they load once, when they mount, so a
+    /// wipe must always come with new ones — never the old account's, still
+    /// on the page they were left on with nothing in them.
+    private(set) var sessionNumber = 0
 
     init(
         supabaseService: SupabaseService,
@@ -127,6 +132,7 @@ extension Dependencies {
     /// controller state.
     /// Server-response caches are cleared by `AuthManager.signOut` itself.
     func resetForSignOut() {
+        sessionNumber += 1
         mediaPlayer.reset()
         // After reset: stopping hands the current track's file to the cache.
         MediaPlayer.clearPlayedAudioCache()

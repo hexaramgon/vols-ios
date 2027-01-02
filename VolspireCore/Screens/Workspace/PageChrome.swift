@@ -114,7 +114,7 @@ private struct BackTitleBand<Trailing: View>: ViewModifier {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: ViewConst.headerBandHeight)
+        .frame(height: 44)
         // Centred on the screen; the inset keeps it clear of the back
         // button and up to three trailing icons (truncates before them).
         .overlay {
@@ -139,6 +139,8 @@ private struct BackTitleBand<Trailing: View>: ViewModifier {
                 .accessibilityAddTraits(.isHeader)
             }
         }
+        .padding(.top, ViewConst.headerTopPadding)
+        .padding(.bottom, ViewConst.headerBottomPadding)
     }
 }
 

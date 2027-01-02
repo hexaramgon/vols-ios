@@ -10,14 +10,14 @@
 import DesignSystem
 import SwiftUI
 
-/// The dashboard entry card: grey chart tile, title over a caption, an
+/// The dashboard entry card: chart tile, title over a caption, an
 /// optional accessory (Artist Dashboard's trend pill), chevron. Shared by
 /// Artist Dashboard, Pack Analytics and Listing Analytics so they match.
 struct DashboardLinkCard<Accessory: View>: View {
     let title: String
     let subtitle: String
-    /// The app's accent tile (Listing / Pack Analytics). The profile's Artist
-    /// Dashboard keeps the grey tile.
+    /// The app's purple accent tile (Artist Dashboard, Listing / Pack
+    /// Analytics) instead of the grey one.
     var accentTile = false
     /// The tile's glyph (Followers & collaborators uses `.users`).
     var icon: LucideIcon.Name = .chartLine
@@ -68,7 +68,7 @@ struct ProfileDashboardCard: View {
     var body: some View {
         // Pushed on the tab's router (not a NavigationLink), so re-tapping
         // Profile pops back here like every other tab.
-        DashboardLinkCard(title: "Artist Dashboard", subtitle: subtitle) {
+        DashboardLinkCard(title: "Artist Dashboard", subtitle: subtitle, accentTile: true) {
             router.navigateToAnalytics()
         } accessory: {
             // Hide the trend pill at 0% — no point showing a green "0%".
